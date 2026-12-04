@@ -34,12 +34,23 @@ def build_installer(out_exe: str) -> int:
     os.makedirs(os.path.dirname(STUB_EXE), exist_ok=True)
     os.makedirs(os.path.dirname(out_exe), exist_ok=True)
 
+    res_obj = os.path.join(REPO_ROOT, "build", "win", "obj", "win32", "app_res.o")
+    rc_path = os.path.join(REPO_ROOT, "win32", "app.rc")
+    windres = shutil.which("windres") or r"C:\msys64\ucrt64\bin\windres.exe"
+    if not os.path.exists(res_obj) and os.path.exists(rc_path) and os.path.exists(windres):
+        os.makedirs(os.path.dirname(res_obj), exist_ok=True)
+        subprocess.run([windres, rc_path, "-O", "coff", "-o", res_obj], check=False)
+
     cmd = [
         GCC,
         "-O2",
         "-Wall",
         "-Wextra",
         STUB_C,
+    ]
+    if os.path.exists(res_obj):
+        cmd.append(res_obj)
+    cmd += [
         "-static",
         "-mwindows",
         "-lcomctl32",

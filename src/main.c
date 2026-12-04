@@ -722,6 +722,77 @@ static void *pedVidFio(void *x) {
   return NULL;
 }
 #endif
+#ifdef _WIN32
+static int winBtnHover = 0; /* 0=none, 1=minimize, 2=close */
+static int winBtnDown = 0;
+static Uint32 winBtnInputAt = 0;
+
+static int winBtnHit(SDL_Window *win, int px, int py) {
+  int ww = 0, wh = 0;
+  SDL_GetWindowSize(win, &ww, &wh);
+  if (ww <= 0 || wh <= 0) return 0;
+  float lx = (float)px * (NV_TELA_W / (float)ww);
+  float ly = (float)py * (NV_TELA_H / (float)wh);
+  if (ly >= 10.0f && ly <= 44.0f) {
+    if (lx >= 1842.0f && lx <= 1874.0f) return 1;
+    if (lx >= 1874.0f && lx <= 1908.0f) return 2;
+  }
+  return 0;
+}
+
+static int winControlsEvent(SDL_Window *win, const SDL_Event *e) {
+  if (e->type == SDL_MOUSEMOTION || e->type == SDL_MOUSEBUTTONDOWN ||
+      e->type == SDL_MOUSEBUTTONUP || e->type == SDL_MOUSEWHEEL ||
+      e->type == SDL_KEYDOWN) {
+    winBtnInputAt = SDL_GetTicks();
+  }
+  if (e->type == SDL_MOUSEMOTION) {
+    winBtnHover = winBtnHit(win, e->motion.x, e->motion.y);
+    return 0;
+  }
+  if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_LEFT) {
+    int h = winBtnHit(win, e->button.x, e->button.y);
+    if (h) { winBtnDown = h; return 1; }
+  }
+  if (e->type == SDL_MOUSEBUTTONUP && e->button.button == SDL_BUTTON_LEFT) {
+    int h = winBtnHit(win, e->button.x, e->button.y);
+    int down = winBtnDown;
+    winBtnDown = 0;
+    if (down && h == down) {
+      if (h == 1) SDL_MinimizeWindow(win);
+      else if (h == 2) {
+        SDL_Event q;
+        memset(&q, 0, sizeof q);
+        q.type = SDL_QUIT;
+        SDL_PushEvent(&q);
+      }
+      return 1;
+    }
+    if (h) return 1;
+  }
+  return 0;
+}
+
+static void winControlsDraw(void) {
+  if (player_aberto() && player_com_video() && !player_pausado() &&
+      !winBtnHover && (SDL_GetTicks() - winBtnInputAt >= 2500u)) {
+    return;
+  }
+  GfxRect minR = { 1850.0f, 18.0f, 18.0f, 18.0f };
+  GfxRect clsR = { 1880.0f, 18.0f, 18.0f, 18.0f };
+  float aMin = winBtnHover == 1 ? 0.96f : 0.55f;
+  float aCls = winBtnHover == 2 ? 0.96f : 0.55f;
+  gfx_rect(minR, 0, GFX_COR, 0, 0, 0, 0.5f, 1.0f, 0.74f, 0.18f, aMin);
+  gfx_rect(clsR, 0, GFX_COR, 0, 0, 0, 0.5f, 1.0f, 0.37f, 0.34f, aCls);
+  if (winBtnHover == 1) {
+    GfxRect bar = { 1854.0f, 26.0f, 10.0f, 2.0f };
+    gfx_rect(bar, 0, GFX_COR, 0, 0, 0, 0.5f, 0.18f, 0.12f, 0.02f, 0.95f);
+  } else if (winBtnHover == 2) {
+    GfxRect dot = { 1886.0f, 24.0f, 6.0f, 6.0f };
+    gfx_rect(dot, 0, GFX_COR, 0, 0, 0, 0.5f, 0.25f, 0.04f, 0.04f, 0.90f);
+  }
+}
+#endif
 static void videoSeSolicitado(void) {
   static time_t bloqueado;
   char url[1024];
@@ -1101,7 +1172,7 @@ int main(int argc, char **argv) {
   SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
   SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
 #if defined(_WIN32)
-  Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
+  Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_BORDERLESS;
 #elif defined(__EMSCRIPTEN__) || defined(NV_LINUX_DESKTOP)
   // Desktop preview is windowed; browser fullscreen requires a user gesture.
   // O navegador da TV ja entrega a pagina em tela cheia; pedir FULLSCREEN
@@ -1184,7 +1255,7 @@ int main(int argc, char **argv) {
         char chosenPkg[260];
         int remember = 0;
         snprintf(chosenPkg, sizeof chosenPkg, "%s",
-                 (curPkg && curPkg[0]) ? curPkg : "vlc");
+                 (curPkg && curPkg[0]) ? curPkg : "internal");
         if (!nv_win_startup_player_prompt(chosenPkg, sizeof chosenPkg, &remember))
           return 0;
         ajustes_aplicar_player_startup(chosenPkg);
@@ -1262,7 +1333,7 @@ int main(int argc, char **argv) {
     pedeW = quer4k || uiMenor4k ? 3840 : uiMenor720 ? 1280 : (int)NV_TELA_W;
     pedeH = quer4k || uiMenor4k ? 2160 : uiMenor720 ? 720 : (int)NV_TELA_H;
 #ifdef _WIN32
-    if (!quer4k && !uiMenor4k && !getenv("NUVIO_WINDOW_1080P")) {
+    if (!quer4k && !uiMenor4k && getenv("NUVIO_WINDOW_720P")) {
       pedeW = 1280;
       pedeH = 720;
     }
@@ -2037,6 +2108,9 @@ int main(int argc, char **argv) {
       }
       player_ciclo_evento(e.type);
       if (e.type == SDL_APP_DIDENTERFOREGROUND) { atualizacao_retomou(); quadroc_suspendeu(&quadroRel); }
+#ifdef _WIN32
+      if (winControlsEvent(win, &e)) continue;
+#endif
       // PONTEIRO (Magic Remote, issue #99): mouse, rodinha e os avisos 484/485
       // de cursor do webOS ficam la; o que ele traduz em tecla chega a
       // app_evento como se viesse do D-pad.
@@ -2056,7 +2130,7 @@ int main(int argc, char **argv) {
       // conversao nao tira nada de ninguem.
       if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)
         e.key.keysym.sym = SDLK_AC_BACK;
-#ifdef NV_LINUX_DESKTOP
+#if defined(NV_LINUX_DESKTOP) && !defined(_WIN32)
       if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_BACKSPACE)
         e.key.keysym.sym = SDLK_AC_BACK;
 #endif
@@ -2323,6 +2397,9 @@ int main(int argc, char **argv) {
     texto_sistema_mic_modo(ajustes_mic_busca());              // Ajustes > Tela inicial > Barra lateral
     gpun_ampliar_app(resolucaoDaTv() && ajustes_ampliar_app() &&
                      (ajustes_720p() || ajustes_1080p()));
+#ifdef _WIN32
+    if (video_gl_preparar()) gfx_restaurar_gl();
+#endif
     gpun_quadro_inicio();
     glClearColor(NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, 1.0f);
     if (!nvPrimeiroQuadroFeito) arranque_etapa("primeiro glClear");
@@ -2348,6 +2425,9 @@ int main(int argc, char **argv) {
       abertura_desenhar(agora, dt, pend);
     }
     esmaecer_desenhar(agora);   // o veu da protecao de OLED, UMA passada no fim do quadro
+#ifdef _WIN32
+    winControlsDraw();
+#endif
     ponteiro_desenhar();
     // GIF QUE NINGUEM DESENHOU ha 1,5 s sai da memoria (tela de perfis
     // fechada, foco fora do cartaz). Ver gif_ocioso em gif.h.

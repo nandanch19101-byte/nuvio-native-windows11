@@ -13,11 +13,13 @@
 #include "gpunivel.h"
 #include "ajustes.h"
 #include "esmaecer.h"
+#include "video.h"
 
 // A MISTURA, com o estado lembrado. gfx_rect desliga a mistura num desenho
 // opaco e a devolve ao que estava — nao a "ligada" — porque quem gera o
 // desfoque e a luz assada ja a desligou em volta de varios desenhos.
 static int blendLigado = 1;
+static GLuint vboQuad = 0;
 static void gfxBlend(int on) {
   if (on) glEnable(GL_BLEND); else glDisable(GL_BLEND);
   blendLigado = on ? 1 : 0;
@@ -1870,9 +1872,8 @@ int gfx_iniciar(void) {
   // restaurar por quadro.
   {
     static const GLfloat quad[] = { 0,0, 1,0, 0,1, 1,1 };
-    GLuint vbo = 0;
-    glGenBuffers(1, &vbo);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glGenBuffers(1, &vboQuad);
+    glBindBuffer(GL_ARRAY_BUFFER, vboQuad);
     glBufferData(GL_ARRAY_BUFFER, sizeof quad, quad, GL_STATIC_DRAW);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, (const void *)0);
@@ -1926,6 +1927,33 @@ void gfx_tex_esquecer(GLuint tex) {
   // no alvo interno do gpunivel — nao muda conteudo.)
   if (tex) vidroEsquecerFonte(tex);
 }
+
+#ifdef _WIN32
+void gfx_restaurar_gl(void) {
+  typedef void (GL_APIENTRY *PFN_BindVao)(GLuint);
+  static PFN_BindVao pBindVao;
+  static int vaoChecked;
+  if (!vaoChecked) {
+    vaoChecked = 1;
+    pBindVao = (PFN_BindVao)SDL_GL_GetProcAddress("glBindVertexArray");
+  }
+  if (pBindVao) pBindVao(0);
+  progAtual = -1;
+  texAtual = 0;
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glActiveTexture(GL_TEXTURE0);
+  glBindBuffer(GL_ARRAY_BUFFER, vboQuad);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, (const void *)0);
+  glDisable(GL_SCISSOR_TEST);
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_CULL_FACE);
+  glEnable(GL_BLEND);
+  blendLigado = 1;
+  glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  if (telaW > 0 && telaH > 0) glViewport(0, 0, telaW, telaH);
+}
+#endif
 
 int    gfx_n_rect = 0, gfx_n_prog = 0, gfx_n_bind = 0, gfx_n_outros = 0;
 double gfx_ms_rect = 0.0, gfx_ms_outros = 0.0;
@@ -4514,6 +4542,15 @@ void gfx_furo(GfxRect r) {
   if (dinPendente) { if (cheia) dinPendente = 0; else dinDescarregar(); }
   if (ambPendente) { if (cheia) ambPendente = 0; else gfx_ambiente_descarregar(); }
   ambIntacta = 0;
+#ifdef _WIN32
+  {
+    GLuint vtex = (GLuint)video_gl_tex();
+    if (vtex) {
+      gfx_rect(r, vtex, GFX_SNAP, 0, 0, 0, 0, 1, 1, 1, 1);
+      return;
+    }
+  }
+#endif
   gfx_n_rect++;
   vidroDesenho(r, 0, GFX_COR, 0, 0, 0, -1.0f, 0, 0, 0, 0);
   vidroFuro(r);
@@ -4541,6 +4578,15 @@ void gfx_furo_raio(GfxRect r, float raio) {
   // o ONE_MINUS_DST_ALPHA pintaria o degrade dentro do furo e o video sumiria.
   GfxRect t = r;
   dinDescarregar();
+#ifdef _WIN32
+  {
+    GLuint vtex = (GLuint)video_gl_tex();
+    if (vtex) {
+      gfx_rect(r, vtex, GFX_CARD, 0, 0, 0, raio, 1, 1, 1, 1);
+      return;
+    }
+  }
+#endif
   GFX_TR_RECT(t.x, t.y, t.w, t.h);
   if (escAtiva != 1.0f) { t.x *= escAtiva; t.y *= escAtiva; t.w *= escAtiva; t.h *= escAtiva; }
   vidroFuro(t);
@@ -4558,6 +4604,16 @@ void gfx_furo_raio(GfxRect r, float raio) {
 void gfx_furo_raio_veu(GfxRect r, float raio, float veu, float rolada, float exp, float ca) {
   GfxRect t = r;
   dinDescarregar();
+#ifdef _WIN32
+  {
+    GLuint vtex = (GLuint)video_gl_tex();
+    if (vtex) {
+      gfx_rect(r, vtex, GFX_CARD, 0, 0, 0, raio, 1, 1, 1, 1);
+      gfx_rect(r, 0, GFX_JANELA, veu, rolada, exp, raio, 0, 0, 0, ca);
+      return;
+    }
+  }
+#endif
   GFX_TR_RECT(t.x, t.y, t.w, t.h);
   if (escAtiva != 1.0f) { t.x *= escAtiva; t.y *= escAtiva; t.w *= escAtiva; t.h *= escAtiva; }
   vidroFuro(t);
@@ -4578,6 +4634,15 @@ void gfx_furo_alfa(GfxRect r, float a) {
   if (dinPendente) dinDescarregar();
   if (ambPendente) gfx_ambiente_descarregar();
   ambIntacta = 0;
+#ifdef _WIN32
+  {
+    GLuint vtex = (GLuint)video_gl_tex();
+    if (vtex) {
+      gfx_rect(r, vtex, GFX_SNAP, 0, 0, 0, 0, 1, 1, 1, a);
+      return;
+    }
+  }
+#endif
   GFX_TR_RECT(t.x, t.y, t.w, t.h);
   if (escAtiva != 1.0f) { t.x *= escAtiva; t.y *= escAtiva; t.w *= escAtiva; t.h *= escAtiva; }
   vidroFuro(t);

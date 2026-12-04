@@ -309,6 +309,442 @@ static int       fioMkvVivo;
 static unsigned  sessao;
 
 #if defined(__APPLE__) || defined(NV_LINUX_DESKTOP)
+#ifdef _WIN32
+#include <mpv/client.h>
+#include <mpv/render_gl.h>
+#include "gl_compat.h"
+
+static VideoSimulacao SIM;
+static mpv_handle *g_mpv;
+static mpv_render_context *g_mpv_gl;
+static GLuint g_mpv_fbo, g_mpv_tex;
+static int g_mpv_fbo_w, g_mpv_fbo_h;
+static int g_mpv_sw = 1280, g_mpv_sh = 720;
+static volatile int g_mpv_redraw, g_mpv_has_frame;
+static int g_mpv_ativo, g_mpv_iniciando, g_mpv_pronto, g_mpv_tocando;
+static int g_mpv_falhou, g_mpv_terminou, g_mpv_pausado, g_mpv_buffering;
+static Uint32 g_mpv_buf_since;
+static double g_mpv_pos, g_mpv_dur, g_mpv_cache;
+static int g_mpv_w, g_mpv_h, g_mpv_raw_w, g_mpv_raw_h, g_mpv_vel = VEL_NORMAL;
+static char g_mpv_erro[256], winCabsHttp[2048];
+static VideoFaixa g_mpv_audios[NV_FAIXA_MAX], g_mpv_legs[NV_FAIXA_MAX];
+static int g_mpv_n_audio, g_mpv_n_leg, g_mpv_audio_cur, g_mpv_leg_cur = -1;
+static int g_mpv_audio_ids[NV_FAIXA_MAX], g_mpv_leg_ids[NV_FAIXA_MAX];
+
+static void *mpv_gl_get_proc(void *ctx, const char *name) {
+  (void)ctx;
+  return SDL_GL_GetProcAddress(name);
+}
+
+static void mpv_on_render_update(void *ctx) {
+  (void)ctx;
+  g_mpv_redraw = 1;
+}
+
+static void mpv_ler_tracks(void) {
+  mpv_node tl;
+  int i;
+  g_mpv_n_audio = 0;
+  g_mpv_n_leg = 0;
+  g_mpv_audio_cur = 0;
+  g_mpv_leg_cur = -1;
+  if (!g_mpv || mpv_get_property(g_mpv, "track-list", MPV_FORMAT_NODE, &tl) < 0) return;
+  if (tl.format != MPV_FORMAT_NODE_ARRAY || !tl.u.list) { mpv_free_node_contents(&tl); return; }
+  for (i = 0; i < tl.u.list->num; i++) {
+    mpv_node *it = &tl.u.list->values[i];
+    const char *type = "", *lang = "", *title = "", *codec = "";
+    int64_t tid = -1;
+    int sel = 0, ch = 0;
+    if (it->format != MPV_FORMAT_NODE_MAP || !it->u.list) continue;
+    for (int j = 0; j < it->u.list->num; j++) {
+      const char *k = it->u.list->keys[j];
+      mpv_node *v = &it->u.list->values[j];
+      if (!strcmp(k, "type") && v->format == MPV_FORMAT_STRING) type = v->u.string;
+      else if (!strcmp(k, "lang") && v->format == MPV_FORMAT_STRING) lang = v->u.string;
+      else if (!strcmp(k, "title") && v->format == MPV_FORMAT_STRING) title = v->u.string;
+      else if (!strcmp(k, "codec") && v->format == MPV_FORMAT_STRING) codec = v->u.string;
+      else if (!strcmp(k, "id") && v->format == MPV_FORMAT_INT64) tid = v->u.int64;
+      else if (!strcmp(k, "selected") && v->format == MPV_FORMAT_FLAG) sel = v->u.flag;
+      else if (!strcmp(k, "demux-channels") && v->format == MPV_FORMAT_STRING) ch = atoi(v->u.string);
+    }
+    if (!strcmp(type, "audio") && g_mpv_n_audio < NV_FAIXA_MAX) {
+      int idx = g_mpv_n_audio++;
+      VideoFaixa *f = &g_mpv_audios[idx];
+      memset(f, 0, sizeof *f);
+      f->numero = idx; f->ordinalMkv = -1; f->stream_index = (int)tid; f->stream_id = (int)tid; f->canais = ch;
+      snprintf(f->idioma, sizeof f->idioma, "%s", lang);
+      snprintf(f->codec, sizeof f->codec, "%s", codec);
+      snprintf(f->nome, sizeof f->nome, "%s", title);
+      snprintf(f->rotulo, sizeof f->rotulo, "%s%s%s",
+               title[0] ? title : (lang[0] ? lang : "Audio"),
+               (title[0] && lang[0]) ? " - " : "", (title[0] && lang[0]) ? lang : "");
+      g_mpv_audio_ids[idx] = (int)tid;
+      if (sel) g_mpv_audio_cur = idx;
+    } else if (!strcmp(type, "sub") && g_mpv_n_leg < NV_FAIXA_MAX) {
+      int idx = g_mpv_n_leg++;
+      VideoFaixa *f = &g_mpv_legs[idx];
+      memset(f, 0, sizeof *f);
+      f->numero = idx; f->ordinalMkv = idx; f->stream_index = (int)tid; f->stream_id = (int)tid;
+      snprintf(f->idioma, sizeof f->idioma, "%s", lang);
+      snprintf(f->codec, sizeof f->codec, "%s", codec);
+      snprintf(f->nome, sizeof f->nome, "%s", title);
+      snprintf(f->rotulo, sizeof f->rotulo, "%s%s%s",
+               title[0] ? title : (lang[0] ? lang : "Subtitles"),
+               (title[0] && lang[0]) ? " - " : "", (title[0] && lang[0]) ? lang : "");
+      g_mpv_leg_ids[idx] = (int)tid;
+      if (sel) g_mpv_leg_cur = idx;
+    }
+  }
+  mpv_free_node_contents(&tl);
+}
+
+void video_simular(const VideoSimulacao *s) {
+  if (s) SIM = *s; else memset(&SIM, 0, sizeof SIM);
+  dtsEstado = SIM.dts;
+}
+
+int video_iniciar(void) {
+  if (g_mpv) return 1;
+  g_mpv = mpv_create();
+  if (!g_mpv) return 0;
+  mpv_set_option_string(g_mpv, "vo", "libmpv");
+  mpv_set_option_string(g_mpv, "hwdec", "d3d11va,d3d11va-copy,auto-safe");
+  mpv_set_option_string(g_mpv, "hwdec-codecs", "all");
+  mpv_set_option_string(g_mpv, "keep-open", "yes");
+  mpv_set_option_string(g_mpv, "idle", "yes");
+  mpv_set_option_string(g_mpv, "osc", "no");
+  mpv_set_option_string(g_mpv, "osd-level", "0");
+  mpv_set_option_string(g_mpv, "input-default-bindings", "no");
+  mpv_set_option_string(g_mpv, "input-vo-keyboard", "no");
+  mpv_set_option_string(g_mpv, "ytdl", "no");
+  mpv_set_option_string(g_mpv, "audio-display", "no");
+  mpv_set_option_string(g_mpv, "sub-auto", "fuzzy");
+  mpv_set_option_string(g_mpv, "keepaspect", "no");
+  if (mpv_initialize(g_mpv) < 0) {
+    mpv_destroy(g_mpv);
+    g_mpv = NULL;
+    return 0;
+  }
+  mpv_observe_property(g_mpv, 1, "time-pos", MPV_FORMAT_DOUBLE);
+  mpv_observe_property(g_mpv, 2, "duration", MPV_FORMAT_DOUBLE);
+  mpv_observe_property(g_mpv, 3, "demuxer-cache-duration", MPV_FORMAT_DOUBLE);
+  mpv_observe_property(g_mpv, 4, "pause", MPV_FORMAT_FLAG);
+  mpv_observe_property(g_mpv, 5, "paused-for-cache", MPV_FORMAT_FLAG);
+  mpv_observe_property(g_mpv, 6, "dwidth", MPV_FORMAT_INT64);
+  mpv_observe_property(g_mpv, 7, "dheight", MPV_FORMAT_INT64);
+  mpv_observe_property(g_mpv, 8, "video-params/w", MPV_FORMAT_INT64);
+  mpv_observe_property(g_mpv, 9, "video-params/h", MPV_FORMAT_INT64);
+  printf("[video] libmpv initialized\n");
+  return 1;
+}
+
+int video_iniciar_auto(void) { return video_iniciar(); }
+int video_registro_negado(void) { return 0; }
+int video_luna(const char *uri, const char *carga, void (*cb)(const char *, void *), void *ctx) {
+  (void)uri; (void)carga; (void)cb; (void)ctx; return 0;
+}
+
+int video_gl_preparar(void) {
+  int touched = 0;
+  if (!g_mpv || !g_mpv_ativo) return 0;
+  if (!g_mpv_gl) {
+    mpv_opengl_init_params gl_init = { mpv_gl_get_proc, NULL };
+    mpv_render_param params[] = {
+      { MPV_RENDER_PARAM_API_TYPE, (void *)MPV_RENDER_API_TYPE_OPENGL },
+      { MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gl_init },
+      { MPV_RENDER_PARAM_INVALID, NULL }
+    };
+    if (mpv_render_context_create(&g_mpv_gl, g_mpv, params) >= 0) {
+      mpv_render_context_set_update_callback(g_mpv_gl, mpv_on_render_update, NULL);
+      touched = 1;
+    } else {
+      return 0;
+    }
+  }
+  uint64_t flags = mpv_render_context_update(g_mpv_gl);
+  if (!(flags & MPV_RENDER_UPDATE_FRAME) && !g_mpv_redraw) return touched;
+  g_mpv_redraw = 0;
+
+  int w = g_mpv_sw > 0 ? g_mpv_sw : 1280;
+  int h = g_mpv_sh > 0 ? g_mpv_sh : 720;
+  if (!g_mpv_fbo) glGenFramebuffers(1, &g_mpv_fbo);
+  if (!g_mpv_tex) {
+    glGenTextures(1, &g_mpv_tex);
+    glBindTexture(GL_TEXTURE_2D, g_mpv_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  }
+  if (w != g_mpv_fbo_w || h != g_mpv_fbo_h) {
+    glBindTexture(GL_TEXTURE_2D, g_mpv_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_mpv_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_mpv_tex, 0);
+    g_mpv_fbo_w = w; g_mpv_fbo_h = h;
+  }
+
+  GLint prevFbo = 0, prevVp[4] = {0};
+  glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+  glGetIntegerv(GL_VIEWPORT, prevVp);
+
+  mpv_opengl_fbo fbo = { (int)g_mpv_fbo, w, h, GL_RGBA };
+  int flip_y = 0;
+  mpv_render_param rparams[] = {
+    { MPV_RENDER_PARAM_OPENGL_FBO, &fbo },
+    { MPV_RENDER_PARAM_FLIP_Y, &flip_y },
+    { MPV_RENDER_PARAM_INVALID, NULL }
+  };
+  mpv_render_context_render(g_mpv_gl, rparams);
+  g_mpv_has_frame = 1;
+
+  glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+  glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
+  return 1;
+}
+
+unsigned video_gl_tex(void) {
+  return (g_mpv_ativo && g_mpv_has_frame && g_mpv_tex) ? (unsigned)g_mpv_tex : 0u;
+}
+
+int video_tocar(const char *u) {
+  snprintf(urlAtual, sizeof urlAtual, "%s", u ? u : "");
+  if (!u || !*u) return 0;
+  if (!g_mpv && !video_iniciar()) return 0;
+
+  g_mpv_ativo = 1; g_mpv_iniciando = 1; g_mpv_pronto = 0; g_mpv_tocando = 0;
+  g_mpv_falhou = 0; g_mpv_terminou = 0; g_mpv_pausado = 0; g_mpv_buffering = 0;
+  g_mpv_has_frame = 0; g_mpv_pos = 0.0; g_mpv_dur = 0.0; g_mpv_cache = 0.0;
+  g_mpv_w = 0; g_mpv_h = 0; g_mpv_raw_w = 0; g_mpv_raw_h = 0; g_mpv_erro[0] = 0;
+  mpv_set_property_string(g_mpv, "video-crop", "");
+  g_mpv_n_audio = 0; g_mpv_n_leg = 0; g_mpv_audio_cur = 0; g_mpv_leg_cur = -1;
+
+  if (winCabsHttp[0]) {
+    char joined[2048];
+    size_t jw = 0;
+    const char *p = winCabsHttp;
+    while (*p && jw + 8 < sizeof joined) {
+      const char *eol = p + strcspn(p, "\r\n");
+      if (eol > p && strchr(p, ':')) {
+        if (jw > 0) joined[jw++] = ',';
+        size_t seg = (size_t)(eol - p);
+        if (jw + seg >= sizeof joined) seg = sizeof joined - jw - 1;
+        memcpy(joined + jw, p, seg);
+        jw += seg;
+      }
+      p = eol + strspn(eol, "\r\n");
+    }
+    joined[jw] = 0;
+    if (joined[0]) mpv_set_property_string(g_mpv, "http-header-fields", joined);
+  } else {
+    mpv_set_property_string(g_mpv, "http-header-fields", "");
+  }
+  int flag = 0;
+  mpv_set_property(g_mpv, "pause", MPV_FORMAT_FLAG, &flag);
+  const char *cmd[] = { "loadfile", u, "replace", NULL };
+  return mpv_command_async(g_mpv, 0, cmd) >= 0;
+}
+
+void video_bombear(void) {
+  if (!g_mpv) return;
+  for (;;) {
+    mpv_event *ev = mpv_wait_event(g_mpv, 0);
+    if (!ev || ev->event_id == MPV_EVENT_NONE) break;
+    switch (ev->event_id) {
+      case MPV_EVENT_START_FILE:
+        g_mpv_iniciando = 1; g_mpv_ativo = 1; g_mpv_terminou = 0; g_mpv_falhou = 0;
+        break;
+      case MPV_EVENT_FILE_LOADED:
+        g_mpv_iniciando = 0; g_mpv_pronto = 1; g_mpv_tocando = 1;
+        mpv_ler_tracks();
+        break;
+      case MPV_EVENT_END_FILE: {
+        mpv_event_end_file *ef = (mpv_event_end_file *)ev->data;
+        g_mpv_iniciando = 0; g_mpv_tocando = 0;
+        if (ef && ef->reason == MPV_END_FILE_REASON_EOF) {
+          g_mpv_terminou = 1;
+        } else if (ef && ef->reason == MPV_END_FILE_REASON_ERROR) {
+          g_mpv_falhou = 1;
+          snprintf(g_mpv_erro, sizeof g_mpv_erro, "%s", mpv_error_string(ef->error));
+        }
+        break;
+      }
+      case MPV_EVENT_PROPERTY_CHANGE: {
+        mpv_event_property *p = (mpv_event_property *)ev->data;
+        if (!p || !p->data) break;
+        if (ev->reply_userdata == 1 && p->format == MPV_FORMAT_DOUBLE) g_mpv_pos = *(double *)p->data;
+        else if (ev->reply_userdata == 2 && p->format == MPV_FORMAT_DOUBLE) g_mpv_dur = *(double *)p->data;
+        else if (ev->reply_userdata == 3 && p->format == MPV_FORMAT_DOUBLE) g_mpv_cache = *(double *)p->data;
+        else if (ev->reply_userdata == 4 && p->format == MPV_FORMAT_FLAG) g_mpv_pausado = *(int *)p->data;
+        else if (ev->reply_userdata == 5 && p->format == MPV_FORMAT_FLAG) {
+          int b = *(int *)p->data;
+          if (b && !g_mpv_buffering) g_mpv_buf_since = SDL_GetTicks();
+          g_mpv_buffering = b;
+        }
+        else if (ev->reply_userdata == 6 && p->format == MPV_FORMAT_INT64) g_mpv_w = (int)*(int64_t *)p->data;
+        else if (ev->reply_userdata == 7 && p->format == MPV_FORMAT_INT64) g_mpv_h = (int)*(int64_t *)p->data;
+        else if (ev->reply_userdata == 8 && p->format == MPV_FORMAT_INT64) g_mpv_raw_w = (int)*(int64_t *)p->data;
+        else if (ev->reply_userdata == 9 && p->format == MPV_FORMAT_INT64) g_mpv_raw_h = (int)*(int64_t *)p->data;
+        break;
+      }
+      default: break;
+    }
+  }
+}
+
+void video_parar(void) {
+  if (g_mpv) {
+    const char *cmd[] = { "stop", NULL };
+    mpv_command_async(g_mpv, 0, cmd);
+  }
+  g_mpv_ativo = 0; g_mpv_iniciando = 0; g_mpv_pronto = 0; g_mpv_tocando = 0;
+  g_mpv_has_frame = 0; g_mpv_buffering = 0;
+}
+void video_pausar(int p) {
+  int f = p ? 1 : 0;
+  g_mpv_pausado = f;
+  if (g_mpv) mpv_set_property(g_mpv, "pause", MPV_FORMAT_FLAG, &f);
+}
+int  video_pausa_confirmada(void) { return g_mpv_pausado; }
+void video_volume(int pct) {
+  double v = pct < 0 ? 0.0 : (pct > 100 ? 100.0 : (double)pct);
+  if (g_mpv) mpv_set_property_async(g_mpv, 0, "volume", MPV_FORMAT_DOUBLE, &v);
+}
+void video_buscar(double s) {
+  char buf[48];
+  snprintf(buf, sizeof buf, "%.3f", s);
+  const char *cmd[] = { "seek", buf, "absolute", NULL };
+  if (g_mpv) mpv_command_async(g_mpv, 0, cmd);
+}
+void video_janela(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
+void video_janela_fonte(int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh) {
+  (void)dx; (void)dy; (void)dw; (void)dh;
+  if (!g_mpv) return;
+  if (g_mpv_w <= 0 || g_mpv_h <= 0 ||
+      (sx <= 0 && sy <= 0 && (sw <= 0 || sw >= g_mpv_w) && (sh <= 0 || sh >= g_mpv_h))) {
+    mpv_set_property_string(g_mpv, "video-crop", "");
+    return;
+  }
+  int rw = g_mpv_raw_w > 0 ? g_mpv_raw_w : g_mpv_w;
+  int rh = g_mpv_raw_h > 0 ? g_mpv_raw_h : g_mpv_h;
+  int cx = (int)((double)sx * rw / g_mpv_w + 0.5) & ~1;
+  int cy = (int)((double)sy * rh / g_mpv_h + 0.5) & ~1;
+  int cw = (int)((double)sw * rw / g_mpv_w + 0.5) & ~1;
+  int ch = (int)((double)sh * rh / g_mpv_h + 0.5) & ~1;
+  if (cw > 0 && ch > 0) {
+    char crop[64];
+    snprintf(crop, sizeof crop, "%dx%d+%d+%d", cw, ch, cx, cy);
+    mpv_set_property_string(g_mpv, "video-crop", crop);
+  } else {
+    mpv_set_property_string(g_mpv, "video-crop", "");
+  }
+}
+void video_recorte_reaplicar(void) {}
+void video_escala_definir(int sw, int sh) {
+  if (sw > 0) g_mpv_sw = sw;
+  if (sh > 0) g_mpv_sh = sh;
+}
+double video_pos(void) { return g_mpv ? g_mpv_pos : SIM.pos; }
+double video_duracao(void) { return g_mpv ? g_mpv_dur : SIM.duracao; }
+double video_creditos(void) { return 0.0; }
+double video_buffer_fim(void) { return g_mpv ? (g_mpv_pos + g_mpv_cache) : SIM.bufferFim; }
+static VideoStats simStats;
+static int simStatsDef;
+void video_simular_estatisticas(const VideoStats *s) {
+  if (s) { simStats = *s; simStatsDef = 1; } else simStatsDef = 0;
+}
+void video_estatisticas(VideoStats *s) {
+  if (simStatsDef) { *s = simStats; return; }
+  video_stats_vazio(s);
+  if (g_mpv && g_mpv_cache > 0) s->bufferSeg = g_mpv_cache;
+}
+void video_definir_dv(int dv) { (void)dv; }
+int  video_tocando(void) { return g_mpv_tocando && !g_mpv_pausado; }
+int  video_iniciando(void) { return g_mpv_iniciando; }
+int  video_pronto(void) { return g_mpv_pronto; }
+static int simDvTela = -1, simDvRecusas;
+void video_dv_fase(VideoDvFase *f) { if (f) *f = SIM.dvFase; }
+int  video_dv_candidato(const char *url) { (void)url; return SIM.dvCandidato; }
+void video_dv_tela(int cobrindo) { simDvTela = cobrindo ? 1 : 0; }
+void video_dv_recusar(void) { simDvRecusas++; SIM.dvFase.recusa = VIDEO_DV_NAO_PESSOA; }
+void video_dv_segurar(int segurar) { (void)segurar; }
+int  video_simulado_dv_tela(void) { return simDvTela; }
+int  video_simulado_dv_recusas(void) { return simDvRecusas; }
+int  video_ativo(void) { return g_mpv_ativo; }
+int  video_falhou(void) { return g_mpv_falhou; }
+const char *video_erro_texto(void) { return g_mpv_erro; }
+int  video_decoder_anunciou(void) { return g_mpv_pronto || (g_mpv_w > 0); }
+int  video_audio_nao_suportado(void) { return 0; }
+int  video_seek_desistiu(void) { return 0; }
+int  video_terminou(void) { return g_mpv_terminou; }
+int  video_conflito_recurso(void) { return 0; }
+unsigned video_bufferando_ms(void) { return g_mpv_buffering ? (SDL_GetTicks() - g_mpv_buf_since) : 0u; }
+int  video_n_audio(void) { return g_mpv_n_audio; }
+int  video_n_legenda(void) { return g_mpv_n_leg; }
+const VideoFaixa *video_audio(int i) { return i >= 0 && i < g_mpv_n_audio ? &g_mpv_audios[i] : 0; }
+const VideoFaixa *video_legenda(int i) { return i >= 0 && i < g_mpv_n_leg ? &g_mpv_legs[i] : 0; }
+int  video_legenda_ordinal_mkv(int i) { (void)i; return -1; }
+int  video_mkv_sondado(void) { return 2; }
+void video_sondar_mkv_agora(void) {}
+int  video_audio_atual(void) { return g_mpv_audio_cur; }
+int  video_legenda_atual(void) { return g_mpv_n_leg ? g_mpv_leg_cur : -1; }
+void video_escolher_audio(int i) {
+  if (!g_mpv || i < 0 || i >= g_mpv_n_audio) return;
+  int64_t tid = g_mpv_audio_ids[i];
+  mpv_set_property_async(g_mpv, 0, "aid", MPV_FORMAT_INT64, &tid);
+  g_mpv_audio_cur = i;
+}
+void video_escolher_legenda(int i) {
+  if (!g_mpv) return;
+  if (i < 0) {
+    mpv_set_property_string(g_mpv, "sid", "no");
+    g_mpv_leg_cur = -1;
+  } else if (i < g_mpv_n_leg) {
+    int64_t tid = g_mpv_leg_ids[i];
+    mpv_set_property_async(g_mpv, 0, "sid", MPV_FORMAT_INT64, &tid);
+    g_mpv_leg_cur = i;
+  }
+}
+int  video_legenda_nativa(char *d, int t) { (void)t; if (d) d[0] = 0; return 0; }
+void video_legenda_externa(const char *u) {
+  if (g_mpv && u && *u) {
+    const char *cmd[] = { "sub-add", u, "select", NULL };
+    mpv_command_async(g_mpv, 0, cmd);
+  }
+}
+void video_legenda_estilo(const VideoLegendaEstilo *e) { (void)e; }
+void video_definir_mp4(int m) { (void)m; }
+void video_definir_reconexao(int sim) { (void)sim; }
+int  video_recarregar(void) { return 0; }
+int  video_reconectando(void) { return 0; }
+void video_definir_cabecalhos(const char *cabs) { snprintf(winCabsHttp, sizeof winCabsHttp, "%s", cabs ? cabs : ""); }
+const char *video_cabecalhos(void) { return winCabsHttp; }
+int  video_tem_atmos(void) { return 0; }
+int  video_tem_dolby_vision(void) { return 0; }
+const char *video_hdr(void) { return "none"; }
+int  video_largura(void) { return g_mpv_w; }
+int  video_altura(void) { return g_mpv_h; }
+int  video_pode_forcar_sdr(void) { return 0; }
+int  video_recorte_fonte(void) { return 1; }
+void video_forcar_sdr(void) {}
+void video_encerrar(void) {
+  if (g_mpv_gl) { mpv_render_context_free(g_mpv_gl); g_mpv_gl = NULL; }
+  if (g_mpv_fbo) { glDeleteFramebuffers(1, &g_mpv_fbo); g_mpv_fbo = 0; }
+  if (g_mpv_tex) { glDeleteTextures(1, &g_mpv_tex); g_mpv_tex = 0; }
+  if (g_mpv) { mpv_terminate_destroy(g_mpv); g_mpv = NULL; }
+}
+int  video_velocidade_suportada(void) { return 1; }
+void video_velocidade(int c) {
+  g_mpv_vel = c > 0 ? c : VEL_NORMAL;
+  if (g_mpv) {
+    double spd = (double)g_mpv_vel / 100.0;
+    mpv_set_property_async(g_mpv, 0, "speed", MPV_FORMAT_DOUBLE, &spd);
+  }
+}
+int  video_velocidade_atual(void) { return g_mpv_vel; }
+void video_velocidade_recusada(void) { video_velocidade(VEL_NORMAL); }
+int  video_velocidade_bloqueada(void) { return 0; }
+#else
 // No Mac nao existe barramento nem plano de video. Os cotos deixam o resto do
 // app compilar e rodar igual, so sem imagem em movimento. As capturas podem
 // simular um video (video_simular, video.h); zerado e o coto mudo.
@@ -437,6 +873,7 @@ int  video_velocidade_atual(void) { return velMac; }
 void video_velocidade_recusada(void) { velMac = VEL_NORMAL; }
 // Capturas: o passthrough simulado (cacheboost_ganho_relato) esmaece a linha.
 int  video_velocidade_bloqueada(void) { return cacheboost_ganho_estado() == CB_GANHO_PASSTHROUGH; }
+#endif
 // .tpk da Samsung: o player e o do host .NET, em video_tpk.c.
 #elif !defined(NV_TPK) && !defined(NV_ANDROID)   // ramo luna (webOS): Android usa video_android.c
 #include <dlfcn.h>

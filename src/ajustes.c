@@ -3288,7 +3288,13 @@ const char *ajustes_player_pacote(int anime) { return ppPkg[anime ? 1 : 0]; }
 static int gravar(void);
 void ajustes_aplicar_player_startup(const char *pkg) {
   int i, b = ppBase(AJ_PLAYER_EXTERNO), achou = -1;
-  if (!pkg || !pkg[0]) return;
+  if (!pkg || !pkg[0] || !strcmp(pkg, "internal")) {
+    ppPkg[0][0] = 0;
+    valor[AJ_PLAYER_EXTERNO] = EXTPLAYER_INTERNO;
+    ppGravar();
+    gravar();
+    return;
+  }
   nv_win_extplayer_set_custom(pkg);
   extplayer_atualizar_apps();
   for (i = 0; i < ppN(); i++) {

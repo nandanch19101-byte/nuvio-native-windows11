@@ -456,10 +456,6 @@ int nv_win_extplayer_open(const char *url, const char *titulo, const char *pkg, 
   if (!url || !*url) return 0;
   if (!resolve_player_exe(pkg, exe, sizeof exe, &kind)) return 0;
 
-  copy_text_to_clipboard(url);
-  printf("[extplayer] stream URL copied to clipboard\n");
-  fflush(stdout);
-
   if (!strcmp(kind, "default") || !exe[0]) {
     INT_PTR r = (INT_PTR)ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
     return r > 32 ? 1 : 0;
@@ -555,17 +551,19 @@ typedef struct {
   char customPath[MAX_PATH];
 } StartupPlayerDlg;
 
-static const char *const STARTUP_PKGS[] = { "vlc", "mpv", "mpc-hc", "potplayer", "default", "custom" };
+static const char *const STARTUP_PKGS[] = { "internal", "vlc", "mpv", "mpc-hc", "potplayer", "default", "custom" };
 
 static void startup_dlg_sync(StartupPlayerDlg *st) {
   int sel = (int)SendMessageA(st->hwndCombo, CB_GETCURSEL, 0, 0);
   char exe[MAX_PATH];
-  const char *pkg = (sel >= 0 && sel < 6) ? STARTUP_PKGS[sel] : "vlc";
+  const char *pkg = (sel >= 0 && sel < 7) ? STARTUP_PKGS[sel] : "internal";
   int isCustom = !strcmp(pkg, "custom");
   EnableWindow(st->hwndBrowse, isCustom);
   SendMessageA(st->hwndPath, EM_SETREADONLY, (WPARAM)(!isCustom), 0);
   if (isCustom) {
     SetWindowTextA(st->hwndPath, st->customPath);
+  } else if (!strcmp(pkg, "internal")) {
+    SetWindowTextA(st->hwndPath, "Built-in libmpv player (plays inside Nuvio)");
   } else if (!strcmp(pkg, "default")) {
     SetWindowTextA(st->hwndPath, "Uses Windows default media association");
   } else if (resolve_player_exe(pkg, exe, sizeof exe, NULL)) {
@@ -610,7 +608,7 @@ static LRESULT CALLBACK startup_dlg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
       }
       if (id == ID_DLG_OK) {
         int sel = (int)SendMessageA(st->hwndCombo, CB_GETCURSEL, 0, 0);
-        const char *pkg = (sel >= 0 && sel < 6) ? STARTUP_PKGS[sel] : "vlc";
+        const char *pkg = (sel >= 0 && sel < 7) ? STARTUP_PKGS[sel] : "internal";
         if (!strcmp(pkg, "custom")) {
           GetWindowTextA(st->hwndPath, st->customPath, sizeof st->customPath);
           if (!file_exists(st->customPath)) {
@@ -618,7 +616,7 @@ static LRESULT CALLBACK startup_dlg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
                         "Nuvio - External Player", MB_ICONWARNING | MB_OK);
             return 0;
           }
-        } else if (strcmp(pkg, "default") != 0) {
+        } else if (strcmp(pkg, "internal") != 0 && strcmp(pkg, "default") != 0) {
           char exe[MAX_PATH];
           if (!resolve_player_exe(pkg, exe, sizeof exe, NULL)) {
             MessageBoxA(hwnd,
@@ -662,16 +660,17 @@ int nv_win_startup_player_prompt(char *out_pkg, size_t out_sz, int *out_remember
 
   if (!out_pkg || out_sz == 0) return 1;
   memset(&st, 0, sizeof st);
-  if (out_pkg[0] && strcmp(out_pkg, "vlc") && strcmp(out_pkg, "mpv") &&
-      strcmp(out_pkg, "mpc-hc") && strcmp(out_pkg, "potplayer") &&
-      strcmp(out_pkg, "default") && file_exists(out_pkg)) {
+  if (out_pkg[0] && strcmp(out_pkg, "internal") && strcmp(out_pkg, "vlc") &&
+      strcmp(out_pkg, "mpv") && strcmp(out_pkg, "mpc-hc") &&
+      strcmp(out_pkg, "potplayer") && strcmp(out_pkg, "default") && file_exists(out_pkg)) {
     snprintf(st.customPath, sizeof st.customPath, "%s", out_pkg);
-    initialSel = 5;
-  } else if (!strcmp(out_pkg, "mpv")) initialSel = 1;
-  else if (!strcmp(out_pkg, "mpc-hc")) initialSel = 2;
-  else if (!strcmp(out_pkg, "potplayer")) initialSel = 3;
-  else if (!strcmp(out_pkg, "default")) initialSel = 4;
-  else initialSel = 0; /* VLC default */
+    initialSel = 6;
+  } else if (!strcmp(out_pkg, "vlc")) initialSel = 1;
+  else if (!strcmp(out_pkg, "mpv")) initialSel = 2;
+  else if (!strcmp(out_pkg, "mpc-hc")) initialSel = 3;
+  else if (!strcmp(out_pkg, "potplayer")) initialSel = 4;
+  else if (!strcmp(out_pkg, "default")) initialSel = 5;
+  else initialSel = 0; /* Native Player (built-in libmpv) default */
 
   memset(&wc, 0, sizeof wc);
   wc.lpfnWndProc = startup_dlg_proc;
@@ -700,9 +699,9 @@ int nv_win_startup_player_prompt(char *out_pkg, size_t out_sz, int *out_remember
   else
     hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
 
-  hTitle = CreateWindowA("STATIC", "Select the external player to use for video playback:",
+  hTitle = CreateWindowA("STATIC", "Select the video player for playback:",
                          WS_CHILD | WS_VISIBLE, 18, 16, 418, 20, hwnd, NULL, wc.hInstance, NULL);
-  hNote  = CreateWindowA("STATIC", "Note: The selected player must be installed on your system.",
+  hNote  = CreateWindowA("STATIC", "Note: External players must be installed; Native Player is built-in.",
                          WS_CHILD | WS_VISIBLE, 18, 38, 418, 18, hwnd, NULL, wc.hInstance, NULL);
   st.hwndCombo = CreateWindowA("COMBOBOX", "",
                                WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
@@ -727,8 +726,9 @@ int nv_win_startup_player_prompt(char *out_pkg, size_t out_sz, int *out_remember
   for (int i = 0; i < (int)(sizeof ctrls / sizeof ctrls[0]); i++)
     SendMessageA(ctrls[i], WM_SETFONT, (WPARAM)hFont, TRUE);
 
+  SendMessageA(st.hwndCombo, CB_ADDSTRING, 0, (LPARAM)"Native Player (Built-in libmpv - Default)");
   SendMessageA(st.hwndCombo, CB_ADDSTRING, 0,
-               (LPARAM)(find_vlc_exe(exe, sizeof exe) ? "VLC media player (Default - Installed)" : "VLC media player (Default - Not found)"));
+               (LPARAM)(find_vlc_exe(exe, sizeof exe) ? "VLC media player (Installed)" : "VLC media player (Not found)"));
   SendMessageA(st.hwndCombo, CB_ADDSTRING, 0,
                (LPARAM)(find_mpv_exe(exe, sizeof exe) ? "mpv (Installed)" : "mpv (Not found)"));
   SendMessageA(st.hwndCombo, CB_ADDSTRING, 0,
@@ -753,7 +753,7 @@ int nv_win_startup_player_prompt(char *out_pkg, size_t out_sz, int *out_remember
 
   if (st.accepted) {
     int sel = (int)SendMessageA(st.hwndCombo, CB_GETCURSEL, 0, 0);
-    const char *pkg = (sel >= 0 && sel < 6) ? STARTUP_PKGS[sel] : "vlc";
+    const char *pkg = (sel >= 0 && sel < 7) ? STARTUP_PKGS[sel] : "internal";
     if (!strcmp(pkg, "custom")) snprintf(out_pkg, out_sz, "%s", st.customPath);
     else snprintf(out_pkg, out_sz, "%s", pkg);
     if (out_remember)

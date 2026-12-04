@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Parallel Windows UCRT64 build & staging script (no MSYS POSIX runtime required)."""
 import glob
+import json
 import os
 import shutil
 import subprocess
@@ -13,6 +14,44 @@ UCRT_INC = r"C:\msys64\ucrt64\include"
 UCRT_LIB = r"C:\msys64\ucrt64\lib"
 GCC = os.path.join(UCRT_BIN, "gcc.exe")
 VERSION = "2.0.8"
+
+
+def load_client_secret_defines() -> list[str]:
+    mapping = {
+        "NUVIO_SUPABASE_URL": "NV_SUPABASE_URL",
+        "NUVIO_SUPABASE_ANON_KEY": "NV_SUPABASE_ANON_KEY",
+        "TV_LOGIN_WEB_BASE_URL": "NV_TV_LOGIN_BASE",
+        "TRAKT_CLIENT_ID": "NV_TRAKT_CLIENT_ID",
+        "TRAKT_CLIENT_SECRET": "NV_TRAKT_CLIENT_SECRET",
+        "SIMKL_CLIENT_ID": "NV_SIMKL_CLIENT_ID",
+        "SIMKL_APP_NAME": "NV_SIMKL_APP",
+        "TMDB_API_KEY": "NV_TMDB_API_KEY",
+    }
+    vals: dict[str, str] = {}
+    lp = os.path.join(REPO_ROOT, "local.properties")
+    if os.path.exists(lp):
+        with open(lp, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                vals[k.strip()] = v.strip()
+    cs = os.path.join(REPO_ROOT, "win32", "client_secrets.json")
+    if os.path.exists(cs):
+        with open(cs, "r", encoding="utf-8", errors="ignore") as f:
+            data = json.load(f)
+            if isinstance(data, dict):
+                for k, v in data.items():
+                    if isinstance(v, str) and v.strip():
+                        vals[k.strip()] = v.strip()
+    defs = []
+    for src_k, macro in mapping.items():
+        v = vals.get(src_k, "")
+        if v:
+            esc = v.replace("\\", "\\\\").replace('"', '\\"')
+            defs.append(f'-D{macro}="{esc}"')
+    return defs
 
 OBJ_DIR = os.path.join(REPO_ROOT, "build", "win", "obj")
 OUT_DIR = os.path.join(REPO_ROOT, "build", "win")
@@ -31,7 +70,7 @@ CFLAGS = [
     "-DNV_WINDOWS",
     f'-DNV_VERSAO="{VERSION}"',
     "-Wno-deprecated-declarations",
-]
+] + load_client_secret_defines()
 
 LDFLAGS = [
     "-mwindows",
@@ -43,6 +82,7 @@ LDFLAGS = [
     "-lSDL2_ttf",
     "-lGLESv2",
     "-lEGL",
+    "-lmpv",
     "-lz",
     "-lws2_32",
     "-lshell32",
@@ -136,6 +176,15 @@ def main() -> int:
         return 1
 
     objs = [os.path.join("build", "win", "obj", s[:-2] + ".o").replace("\\", "/") for s in srcs]
+    rc_path = os.path.join(REPO_ROOT, "win32", "app.rc")
+    rc_obj = os.path.join("build", "win", "obj", "win32", "app_res.o").replace("\\", "/")
+    if os.path.exists(rc_path):
+        windres = os.path.join(UCRT_BIN, "windres.exe")
+        if os.path.exists(windres):
+            os.makedirs(os.path.dirname(rc_obj), exist_ok=True)
+            wr = subprocess.run([windres, rc_path, "-O", "coff", "-o", rc_obj], cwd=REPO_ROOT, capture_output=True, text=True)
+            if wr.returncode == 0:
+                objs.append(rc_obj)
     os.makedirs(OUT_DIR, exist_ok=True)
     rsp_path = os.path.join(OUT_DIR, "objs.rsp")
     with open(rsp_path, "w", encoding="utf-8") as rsp:
@@ -154,6 +203,7 @@ def main() -> int:
         os.path.join(UCRT_BIN, "libcurl-4.dll"),
         os.path.join(UCRT_BIN, "libEGL.dll"),
         os.path.join(UCRT_BIN, "libGLESv2.dll"),
+        os.path.join(UCRT_BIN, "libmpv-2.dll"),
         os.path.join(UCRT_BIN, "SDL2.dll"),
         os.path.join(UCRT_BIN, "SDL3.dll"),
         os.path.join(UCRT_BIN, "SDL2_image.dll"),
