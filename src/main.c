@@ -30,6 +30,10 @@
 #ifdef NV_ANDROID
 #include "android.h"
 #endif
+#ifdef _WIN32
+#include <windows.h>
+#include <psapi.h>
+#endif
 #include <stdio.h>
 #include <locale.h>
 #include <stdlib.h>
@@ -227,6 +231,11 @@ static void aoSinalTerminar(int sig) {
 // onde nao ha /proc (Emscripten tem o [mem] proprio).
 static double rssMB(void) {
 #ifdef __EMSCRIPTEN__
+  return 0.0;
+#elif defined(_WIN32)
+  PROCESS_MEMORY_COUNTERS pmc;
+  if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc))
+    return (double)pmc.WorkingSetSize / 1048576.0;
   return 0.0;
 #else
   FILE *f = fopen("/proc/self/statm", "r");
@@ -1244,25 +1253,7 @@ int main(int argc, char **argv) {
   // mesmo arquivo duas vezes e barato e deixa aquele bloco intacto.
   ajustes_dir(dados_dir()[0] ? dados_dir() : dirArte);
 #ifdef _WIN32
-  {
-    const char *curPkg = ajustes_player_pacote(0);
-    if (curPkg && curPkg[0]) nv_win_extplayer_set_custom(curPkg);
-    if (!getenv("NUVIO_NO_PLAYER_PROMPT")) {
-      char *rem = dados_ler("player-startup-remember.txt");
-      int remembered = rem && rem[0] == '1';
-      free(rem);
-      if (!remembered || getenv("NUVIO_ASK_PLAYER")) {
-        char chosenPkg[260];
-        int remember = 0;
-        snprintf(chosenPkg, sizeof chosenPkg, "%s",
-                 (curPkg && curPkg[0]) ? curPkg : "internal");
-        if (!nv_win_startup_player_prompt(chosenPkg, sizeof chosenPkg, &remember))
-          return 0;
-        ajustes_aplicar_player_startup(chosenPkg);
-        if (remember) dados_gravar("player-startup-remember.txt", "1\n");
-      }
-    }
-  }
+  ajustes_aplicar_player_startup("internal");
 #endif
   // Settings gate USB discovery; traversal and deletion run on the cleanup worker.
   p2pmotor_limpar_sobra();

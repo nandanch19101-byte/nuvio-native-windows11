@@ -68,6 +68,8 @@ CFLAGS = [
     f"-I{UCRT_INC}/SDL2",
     "-DNV_LINUX_DESKTOP",
     "-DNV_WINDOWS",
+    "-DNV_P2P_MOTOR",
+    "-DNV_P2P_SBENGINE",
     f'-DNV_VERSAO="{VERSION}"',
     "-Wno-deprecated-declarations",
 ] + load_client_secret_defines()
@@ -88,6 +90,7 @@ LDFLAGS = [
     "-lshell32",
     "-ladvapi32",
     "-lcomdlg32",
+    "-lpsapi",
     "-lm",
     "-lpthread",
 ]
@@ -213,6 +216,7 @@ def main() -> int:
         os.path.join(UCRT_BIN, "libwebp-7.dll"),
         os.path.join(UCRT_BIN, "libwebpdecoder-3.dll"),
         os.path.join(UCRT_BIN, "libwebpdemux-2.dll"),
+        os.path.join(REPO_ROOT, "win32", "libsbengine.dll"),
     ]
     for s in seeds[1:]:
         if os.path.exists(s):

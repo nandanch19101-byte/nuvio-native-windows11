@@ -310,6 +310,7 @@ static unsigned  sessao;
 
 #if defined(__APPLE__) || defined(NV_LINUX_DESKTOP)
 #ifdef _WIN32
+#include <windows.h>
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
 #include "gl_compat.h"
@@ -420,6 +421,32 @@ int video_iniciar(void) {
   mpv_set_option_string(g_mpv, "audio-display", "no");
   mpv_set_option_string(g_mpv, "sub-auto", "fuzzy");
   mpv_set_option_string(g_mpv, "keepaspect", "no");
+  {
+    MEMORYSTATUSEX ms;
+    ULONGLONG availMb = 2048;
+    ms.dwLength = sizeof ms;
+    if (GlobalMemoryStatusEx(&ms)) availMb = ms.ullAvailPhys / 1048576ULL;
+    if (availMb < 1024) {
+      mpv_set_option_string(g_mpv, "demuxer-max-bytes", "24MiB");
+      mpv_set_option_string(g_mpv, "demuxer-max-back-bytes", "8MiB");
+      mpv_set_option_string(g_mpv, "vd-lavc-threads", "2");
+    } else if (availMb < 2560) {
+      mpv_set_option_string(g_mpv, "demuxer-max-bytes", "48MiB");
+      mpv_set_option_string(g_mpv, "demuxer-max-back-bytes", "16MiB");
+      mpv_set_option_string(g_mpv, "vd-lavc-threads", "4");
+    } else if (availMb < 5120) {
+      mpv_set_option_string(g_mpv, "demuxer-max-bytes", "96MiB");
+      mpv_set_option_string(g_mpv, "demuxer-max-back-bytes", "32MiB");
+      mpv_set_option_string(g_mpv, "vd-lavc-threads", "6");
+    } else {
+      mpv_set_option_string(g_mpv, "demuxer-max-bytes", "150MiB");
+      mpv_set_option_string(g_mpv, "demuxer-max-back-bytes", "50MiB");
+      mpv_set_option_string(g_mpv, "vd-lavc-threads", "8");
+    }
+    printf("[video] libmpv auto profile (free RAM=%llu MB)\n", (unsigned long long)availMb);
+  }
+  mpv_set_option_string(g_mpv, "demuxer-donate-buffer", "yes");
+  mpv_set_option_string(g_mpv, "icc-profile-auto", "no");
   if (mpv_initialize(g_mpv) < 0) {
     mpv_destroy(g_mpv);
     g_mpv = NULL;
@@ -465,8 +492,8 @@ int video_gl_preparar(void) {
   if (!(flags & MPV_RENDER_UPDATE_FRAME) && !g_mpv_redraw) return touched;
   g_mpv_redraw = 0;
 
-  int w = g_mpv_sw > 0 ? g_mpv_sw : 1280;
-  int h = g_mpv_sh > 0 ? g_mpv_sh : 720;
+  int w = g_mpv_sw > 0 ? g_mpv_sw : 1920;
+  int h = g_mpv_sh > 0 ? g_mpv_sh : 1080;
   if (!g_mpv_fbo) glGenFramebuffers(1, &g_mpv_fbo);
   if (!g_mpv_tex) {
     glGenTextures(1, &g_mpv_tex);
@@ -599,6 +626,9 @@ void video_parar(void) {
   }
   g_mpv_ativo = 0; g_mpv_iniciando = 0; g_mpv_pronto = 0; g_mpv_tocando = 0;
   g_mpv_has_frame = 0; g_mpv_buffering = 0;
+  if (g_mpv_fbo) { glDeleteFramebuffers(1, &g_mpv_fbo); g_mpv_fbo = 0; }
+  if (g_mpv_tex) { glDeleteTextures(1, &g_mpv_tex); g_mpv_tex = 0; }
+  g_mpv_fbo_w = 0; g_mpv_fbo_h = 0;
 }
 void video_pausar(int p) {
   int f = p ? 1 : 0;
@@ -618,26 +648,7 @@ void video_buscar(double s) {
 }
 void video_janela(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
 void video_janela_fonte(int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh) {
-  (void)dx; (void)dy; (void)dw; (void)dh;
-  if (!g_mpv) return;
-  if (g_mpv_w <= 0 || g_mpv_h <= 0 ||
-      (sx <= 0 && sy <= 0 && (sw <= 0 || sw >= g_mpv_w) && (sh <= 0 || sh >= g_mpv_h))) {
-    mpv_set_property_string(g_mpv, "video-crop", "");
-    return;
-  }
-  int rw = g_mpv_raw_w > 0 ? g_mpv_raw_w : g_mpv_w;
-  int rh = g_mpv_raw_h > 0 ? g_mpv_raw_h : g_mpv_h;
-  int cx = (int)((double)sx * rw / g_mpv_w + 0.5) & ~1;
-  int cy = (int)((double)sy * rh / g_mpv_h + 0.5) & ~1;
-  int cw = (int)((double)sw * rw / g_mpv_w + 0.5) & ~1;
-  int ch = (int)((double)sh * rh / g_mpv_h + 0.5) & ~1;
-  if (cw > 0 && ch > 0) {
-    char crop[64];
-    snprintf(crop, sizeof crop, "%dx%d+%d+%d", cw, ch, cx, cy);
-    mpv_set_property_string(g_mpv, "video-crop", crop);
-  } else {
-    mpv_set_property_string(g_mpv, "video-crop", "");
-  }
+  (void)sx; (void)sy; (void)sw; (void)sh; (void)dx; (void)dy; (void)dw; (void)dh;
 }
 void video_recorte_reaplicar(void) {}
 void video_escala_definir(int sw, int sh) {
@@ -725,7 +736,7 @@ const char *video_hdr(void) { return "none"; }
 int  video_largura(void) { return g_mpv_w; }
 int  video_altura(void) { return g_mpv_h; }
 int  video_pode_forcar_sdr(void) { return 0; }
-int  video_recorte_fonte(void) { return 1; }
+int  video_recorte_fonte(void) { return 0; }
 void video_forcar_sdr(void) {}
 void video_encerrar(void) {
   if (g_mpv_gl) { mpv_render_context_free(g_mpv_gl); g_mpv_gl = NULL; }
@@ -861,7 +872,7 @@ int  video_pode_forcar_sdr(void) { return 0; }
 #endif
 // No Mac nao ha plano de video: 1 para que a tela de aspecto ofereca todos os
 // modos ao desenvolver, que e o mesmo que a LG faz.
-int  video_recorte_fonte(void) { return 1; }
+int  video_recorte_fonte(void) { return 0; }
 void video_forcar_sdr(void) {}
 void video_encerrar(void) {}
 // Sem pipeline no Mac: a linha da velocidade aparece (para as capturas e para
@@ -4164,7 +4175,7 @@ int  video_altura(void)           { return vidH; }
 // mesma coisa, e o load precisa acontecer no fio principal.
 // O tv.display do webOS tem o par sourceInput/displayOutput: pedir um pedaco
 // MENOR do quadro para o mesmo destino e recorte de verdade.
-int  video_recorte_fonte(void) { return 1; }
+int  video_recorte_fonte(void) { return 0; }
 
 int  video_pode_forcar_sdr(void) { return urlAtual[0] != 0; }
 void video_forcar_sdr(void) {

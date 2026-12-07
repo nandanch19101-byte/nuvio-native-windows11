@@ -28,6 +28,33 @@
 #include "focoprof.h"
 #include "posterprov.h"
 #include "episodios.h"
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>
+#endif
+
+static void abrirAtorNavegador(const char *nome) {
+  static const char hex[] = "0123456789ABCDEF";
+  char q[320], url[512];
+  size_t w = 0;
+  if (!nome || !nome[0]) return;
+  for (const char *s = nome; *s && w + 12 < sizeof q; s++) {
+    unsigned char c = (unsigned char)*s;
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+      q[w++] = (char)c;
+    } else if (c == ' ') {
+      q[w++] = '+';
+    } else {
+      q[w++] = '%'; q[w++] = hex[c >> 4]; q[w++] = hex[c & 15];
+    }
+  }
+  q[w] = 0;
+  snprintf(url, sizeof url, "https://www.google.com/search?q=%s+imdb", q);
+#ifdef _WIN32
+  ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
+#endif
+}
 #include "fontepref.h"
 #include "idioma.h"
 #include "ctxmenu.h"
@@ -3174,16 +3201,12 @@ static void detail_evento_(const SDL_Event *e) {
       // continuava a mesma, o que fazia a aba parecer quebrada.
       temporada = posTemp(foco.coluna);
       irParaTemporada(temporada, 1);
-    } else if (foco.fileira == SEC_ELENCO && abaIdDe(abaInfo) == ABA_ELENCO) {
+    } else if (foco.fileira == SEC_ELENCO && (!ehSerie() || abaIdDe(abaInfo) == ABA_ELENCO)) {
       // OK num rosto abre a FILMOGRAFIA da pessoa. E o `openCastDetail` do web
       // (metaDetailsScreen.js:6165); aqui o OK no elenco nao fazia nada.
       const CatItem *ci = cat_item(idx);
       if (ci && foco.coluna >= 0 && foco.coluna < ci->nElenco) {
-        if (ci->elenco[foco.coluna].tmdb > 0)
-          detail_mostrar_pessoa(ci->elenco[foco.coluna].tmdb,
-                                ci->elenco[foco.coluna].nome,
-                                ci->elenco[foco.coluna].foto);
-        else pessoaBuscar(ci, foco.coluna);
+        abrirAtorNavegador(ci->elenco[foco.coluna].nome);
       }
     } else if (foco.fileira == SEC_ABAS_INFO) {
       abaInfo = foco.coluna;
@@ -7306,6 +7329,13 @@ static float desenhaFrases(float x, float y, float a) {
 
 // PONTEIRO (#99). r < 0 = botao `c` do hero (nivel 0); senao secao r, coluna
 // c (nivel 1) — as mesmas variaveis que as setas mexem em detail_evento.
+static void ponteiroAtivarElenco(int r, int c) {
+  (void)r;
+  const CatItem *ci = cat_item(idx);
+  if (ci && c >= 0 && c < ci->nElenco)
+    abrirAtorNavegador(ci->elenco[c].nome);
+}
+
 static void ponteiroDetalhe(int r, int c) {
   if (corpoSobArte()) return;
   if (r < 0 && c == DET_PTR_AMIGOS) { nivel = 0; focoAmigos = 1; return; }
@@ -7539,9 +7569,12 @@ static void desenhaSecao(int r, float a, Uint32 agora) {
     // protruding pixels, but do not request textures or lay out hidden cards.
     float margin = r == SEC_EPISODIOS ? fmaxf(w * FOCO_ZOOM * 0.5f, NV_ANEL_FOCO + 10.0f) : ANC(NV_DETP_X);
     if (x > NV_TELA_W + (r == SEC_EPISODIOS ? margin : 0.0f) || x + w < -margin) continue;
-    if (ponteiro_ativo() && a > 0.3f && c < secaoColunas(r) && alturaAlvo(r) > 0.0f)
-      ponteiro_alvo(x, y,
-                    w, alturaAlvo(r), ponteiroDetalhe, NULL, r, c);
+    if (ponteiro_ativo() && a > 0.3f && c < secaoColunas(r) && alturaAlvo(r) > 0.0f) {
+      float py = r == SEC_ELENCO && ajustes_vidro() ? elencoCartao(0, y).y : y;
+      ponteiro_alvo(x, py,
+                    w, alturaAlvo(r), ponteiroDetalhe,
+                    r == SEC_ELENCO ? ponteiroAtivarElenco : NULL, r, c);
+    }
     switch (r) {
       case SEC_TEMPORADAS: {
         GfxRect b = { x, y, w, NV_DETP_TEMP_H };

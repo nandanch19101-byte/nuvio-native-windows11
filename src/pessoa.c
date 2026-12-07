@@ -158,15 +158,92 @@ static const char *traduzArea(const char *s) {
   return s;
 }
 
+static void pesUrlEnc(const char *s, char *out, size_t cap) {
+  static const char hex[] = "0123456789ABCDEF";
+  size_t w = 0;
+  if (!out || !cap) return;
+  for (; s && *s && w + 4 < cap; s++) {
+    unsigned char c = (unsigned char)*s;
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+      out[w++] = (char)c;
+    } else if (c == ' ') {
+      out[w++] = '+';
+    } else {
+      out[w++] = '%';
+      out[w++] = hex[c >> 4];
+      out[w++] = hex[c & 15];
+    }
+  }
+  out[w] = 0;
+}
+
+static void buscarCinemeta(const Pedido *pedido) {
+  char enc[256], url[512];
+  Credito ach[PES_MAX];
+  int k = 0;
+  static const char *const cats[2] = { "movie", "series" };
+  static const char *const tipos[2] = { "movie", "tv" };
+  if (!pedido->nome[0]) return;
+  pesUrlEnc(pedido->nome, enc, sizeof enc);
+
+  for (int m = 0; m < 2 && k < PES_MAX; m++) {
+    snprintf(url, sizeof url,
+             "https://v3-cinemeta.strem.io/catalog/%s/top/search=%s.json",
+             cats[m], enc);
+    char *corpo = rede_baixar(url, 15);
+    if (!corpo) continue;
+    const char *p = js_array(corpo, NULL, "metas");
+    while (p && k < PES_MAX) {
+      const char *fim = js_fim(p);
+      char rel[24] = "";
+      ach[k].t[0] = ach[k].p[0] = ach[k].y[0] = ach[k].po[0] = ach[k].im[0] = 0;
+      js_texto(p, fim, "name", ach[k].t, sizeof ach[k].t);
+      js_texto(p, fim, "poster", ach[k].po, sizeof ach[k].po);
+      js_texto(p, fim, "id", ach[k].im, sizeof ach[k].im);
+      js_texto(p, fim, "releaseInfo", rel, sizeof rel);
+      if (strlen(rel) >= 4) { memcpy(ach[k].y, rel, 4); ach[k].y[4] = 0; }
+      ach[k].tmdb = 0;
+      snprintf(ach[k].tipo, sizeof ach[k].tipo, "%s", tipos[m]);
+      ach[k].pop = 0.0;
+      int dup = 0;
+      for (int i = 0; i < k && ach[k].im[0]; i++)
+        if (!strcmp(ach[i].im, ach[k].im)) { dup = 1; break; }
+      if (ach[k].t[0] && ach[k].im[0] && !dup) k++;
+      p = js_prox(fim);
+    }
+    free(corpo);
+  }
+
+  pthread_mutex_lock(&trava);
+  if (pedido->geracao == geracao && k > 0) {
+    idPedido = 0;
+    snprintf(nome, sizeof nome, "%s", pedido->nome);
+    snprintf(foto, sizeof foto, "%s", pedido->foto);
+    bio[0] = 0;
+    snprintf(area, sizeof area, "%s", "Elenco");
+    for (int i = 0; i < k; i++) cred[i] = ach[i];
+    nCred = k;
+    pronta = 1;
+  }
+  pthread_mutex_unlock(&trava);
+}
+
 static void buscarPedido(const Pedido *pedido) {
   char url[400], *corpo;
   long id = pedido->id;
   const char *chave = desc_chave_tmdb();
 
-  if (!chave || !chave[0]) return;
+  if (!chave || !chave[0]) {
+    buscarCinemeta(pedido);
+    return;
+  }
   if (id <= 0)
     id = resolverId(pedido->nome, pedido->imdb, pedido->tipo);
-  if (id <= 0) return;
+  if (id <= 0) {
+    buscarCinemeta(pedido);
+    return;
+  }
   pthread_mutex_lock(&trava);
   int atual = pedido->geracao == geracao;
   pthread_mutex_unlock(&trava);

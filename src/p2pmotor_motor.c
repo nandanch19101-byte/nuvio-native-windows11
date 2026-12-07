@@ -22,8 +22,331 @@
 static const char *erroCarga = "";
 const char *p2pmotor_motor_erro(void) { return erroCarga; }
 
-#ifndef NV_P2P_MOTOR
+#if !defined(NV_P2P_MOTOR)
 const P2pmOps *p2pmotor_ops_reais(void) { return NULL; }
+#elif defined(NV_P2P_SBENGINE)
+
+#include <SDL2/SDL.h>
+#include <ctype.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <windows.h>
+
+#define SBE_API_VERSION 3
+typedef struct { char path[512]; uint64_t size; } sbe_file;
+typedef struct {
+  uint32_t peers, seeds, known, connecting;
+  uint64_t down_bps, up_bps, downloaded, disk_used, disk_capacity;
+  uint64_t window, resident, freed, refetched;
+  uint64_t mem_cache_used;
+  uint32_t window_unsupported;
+} sbe_stats;
+typedef struct {
+  int         (*api)(void);
+  const char *(*version)(void);
+  int         (*start)(const char *stateDir, const char *cacheDir, uint64_t windowBytes,
+                       uint64_t uploadBps, uint64_t memCacheBytes, uint64_t segmentBytes);
+  void        (*stop)(void);
+  int         (*open)(const char *magnet, const char *ih);
+  int         (*files)(const char *ih, sbe_file *out, int max);
+  int         (*stream)(const char *ih, uint32_t idx, char *url, int cap);
+  const char *(*error)(const char *ih);
+  int         (*stats)(sbe_stats *out);
+  void        (*limits)(uint64_t downBps, uint64_t upBps);
+  void        (*remove)(const char *ih);
+  void        (*remove_all)(void);
+  void        (*window)(uint64_t bytes);
+  int         (*setting)(const char *name, int value);
+  int         (*relocate)(const char *cacheDir, uint64_t segmentBytes);
+} sbe_api;
+
+static const sbe_api *E;
+static int sb_carregado;
+static pthread_once_t sb_uma_vez = PTHREAD_ONCE_INIT;
+static pthread_mutex_t sb_mu = PTHREAD_MUTEX_INITIALIZER;
+static int sb_running;
+static uint64_t sb_next_rid = 1;
+static char sb_ih[41];
+static uint64_t sb_add_rid, sb_prep_rid;
+static int sb_added_emitted, sb_meta_emitted, sb_prep_pending;
+static uint32_t sb_prep_idx;
+static sbe_file sb_files[128];
+static int sb_nfiles;
+
+static void sb_carregar(void) {
+  char path[1024] = "";
+  char *base = SDL_GetBasePath();
+  HMODULE h = NULL;
+  if (base) {
+    snprintf(path, sizeof path, "%slibsbengine.dll", base);
+    SDL_free(base);
+    h = LoadLibraryA(path);
+  }
+  if (!h) h = LoadLibraryA("libsbengine.dll");
+  if (!h) {
+    erroCarga = "libsbengine.dll missing from app directory";
+    printf("[p2p-motor] %s\n", erroCarga);
+    return;
+  }
+  typedef const sbe_api *(*sbe_get_fn)(void);
+  sbe_get_fn get = (sbe_get_fn)(void *)GetProcAddress(h, "sbe_get");
+  if (!get || !get()) {
+    erroCarga = "libsbengine.dll lacks sbe_get";
+    printf("[p2p-motor] %s\n", erroCarga);
+    return;
+  }
+  const sbe_api *api = get();
+  if (api->api() != SBE_API_VERSION) {
+    erroCarga = "libsbengine.dll API version mismatch";
+    printf("[p2p-motor] %s (%d)\n", erroCarga, api->api());
+    return;
+  }
+  E = api;
+  sb_carregado = 1;
+  printf("[p2p-motor] libsbengine.dll carregada (%s)\n", E->version());
+}
+
+static int sb_extract_ih(const char *magnet, char out[41]) {
+  const char *p;
+  int i;
+  if (!magnet) return 0;
+  for (p = magnet; *p; p++) {
+    if ((p[0] == 'b' || p[0] == 'B') && (p[1] == 't' || p[1] == 'T') &&
+        (p[2] == 'i' || p[2] == 'I') && (p[3] == 'h' || p[3] == 'H') && p[4] == ':') {
+      p += 5;
+      for (i = 0; i < 40 && isxdigit((unsigned char)p[i]); i++)
+        out[i] = (char)tolower((unsigned char)p[i]);
+      if (i == 40) { out[40] = 0; return 1; }
+      return 0;
+    }
+  }
+  return 0;
+}
+
+static const char *sb_versao(void) {
+  return E ? E->version() : "sbengine";
+}
+
+static int sb_criar(const P2pmConfig *c, void **m) {
+  int rc;
+  uint64_t win, up;
+  *m = NULL;
+  if (!E) return -1;
+  win = c->janela > 0 ? c->janela : c->disco;
+  if (win == 0) win = 256ULL << 20;
+  up = c->upload_bps > 0 ? c->upload_bps : (128ULL * 1024);
+  rc = E->start(c->dados, c->cache, win, up, c->ram, 0);
+  if (rc != 0) {
+    printf("[p2p-motor] sbengine start failed (%d): %s\n", rc, E->error("") ? E->error("") : "");
+    return -1;
+  }
+  pthread_mutex_lock(&sb_mu);
+  sb_running = 1;
+  sb_ih[0] = 0;
+  sb_added_emitted = sb_meta_emitted = sb_prep_pending = 0;
+  sb_nfiles = 0;
+  pthread_mutex_unlock(&sb_mu);
+  *m = (void *)E;
+  return 0;
+}
+
+static void sb_destruir(void *m) {
+  (void)m;
+  pthread_mutex_lock(&sb_mu);
+  sb_running = 0;
+  sb_ih[0] = 0;
+  sb_prep_pending = 0;
+  pthread_mutex_unlock(&sb_mu);
+  if (E) E->stop();
+}
+
+static int sb_add_magnet(void *m, const char *magnet, uint64_t *rid) {
+  char ih[41];
+  (void)m;
+  if (!E || !sb_extract_ih(magnet, ih)) return -1;
+  if (E->open(magnet, ih) != 0) return -1;
+  pthread_mutex_lock(&sb_mu);
+  *rid = sb_next_rid++;
+  snprintf(sb_ih, sizeof sb_ih, "%s", ih);
+  sb_add_rid = *rid;
+  sb_added_emitted = 0;
+  sb_meta_emitted = 0;
+  sb_prep_pending = 0;
+  sb_nfiles = 0;
+  pthread_mutex_unlock(&sb_mu);
+  return 0;
+}
+
+static int sb_poll(void *m, P2pmEvento *ev) {
+  char ih[41];
+  uint64_t add_rid, prep_rid;
+  int added_em, meta_em, prep_pend;
+  uint32_t prep_idx;
+  (void)m;
+  memset(ev, 0, sizeof *ev);
+  if (!E) return 0;
+
+  pthread_mutex_lock(&sb_mu);
+  snprintf(ih, sizeof ih, "%s", sb_ih);
+  add_rid = sb_add_rid;
+  prep_rid = sb_prep_rid;
+  added_em = sb_added_emitted;
+  meta_em = sb_meta_emitted;
+  prep_pend = sb_prep_pending;
+  prep_idx = sb_prep_idx;
+  pthread_mutex_unlock(&sb_mu);
+
+  if (!ih[0]) return 0;
+
+  if (!added_em) {
+    pthread_mutex_lock(&sb_mu);
+    sb_added_emitted = 1;
+    pthread_mutex_unlock(&sb_mu);
+    ev->tipo = P2PM_EV_ADDED;
+    ev->rid = add_rid;
+    snprintf(ev->tid, sizeof ev->tid, "%s", ih);
+    return 1;
+  }
+
+  if (!meta_em) {
+    sbe_file tmp[128];
+    int n = E->files(ih, tmp, 128);
+    if (n >= 0) {
+      pthread_mutex_lock(&sb_mu);
+      if (n > 128) n = 128;
+      if (n > 0) memcpy(sb_files, tmp, (size_t)n * sizeof(sbe_file));
+      sb_nfiles = n;
+      sb_meta_emitted = 1;
+      pthread_mutex_unlock(&sb_mu);
+      ev->tipo = P2PM_EV_META;
+      ev->rid = add_rid;
+      snprintf(ev->tid, sizeof ev->tid, "%s", ih);
+      return 1;
+    } else if (n == -2) {
+      const char *er = E->error(ih);
+      pthread_mutex_lock(&sb_mu);
+      sb_meta_emitted = 1;
+      pthread_mutex_unlock(&sb_mu);
+      ev->tipo = P2PM_EV_ERRO;
+      ev->rid = add_rid;
+      snprintf(ev->tid, sizeof ev->tid, "%s", ih);
+      snprintf(ev->msg, sizeof ev->msg, "%s", er ? er : "torrent metadata error");
+      return 1;
+    }
+    return 0;
+  }
+
+  if (prep_pend) {
+    char u[512] = "";
+    int sr = E->stream(ih, prep_idx, u, sizeof u);
+    if (sr == 1) {
+      pthread_mutex_lock(&sb_mu);
+      sb_prep_pending = 0;
+      pthread_mutex_unlock(&sb_mu);
+      ev->tipo = P2PM_EV_PREPARADO;
+      ev->rid = prep_rid;
+      snprintf(ev->tid, sizeof ev->tid, "%s", ih);
+      snprintf(ev->sid, sizeof ev->sid, "%s:%u", ih, prep_idx);
+      snprintf(ev->url, sizeof ev->url, "%s", u);
+      return 1;
+    } else if (sr < 0) {
+      const char *er = E->error(ih);
+      pthread_mutex_lock(&sb_mu);
+      sb_prep_pending = 0;
+      pthread_mutex_unlock(&sb_mu);
+      ev->tipo = P2PM_EV_ERRO;
+      ev->rid = prep_rid;
+      snprintf(ev->tid, sizeof ev->tid, "%s", ih);
+      snprintf(ev->msg, sizeof ev->msg, "%s", er ? er : "torrent stream error");
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int sb_qtd_arquivos(void *m, const char *tid, size_t *n) {
+  sbe_file tmp[128];
+  int c;
+  (void)m;
+  *n = 0;
+  if (!E || !tid || !tid[0]) return -1;
+  c = E->files(tid, tmp, 128);
+  if (c < 0) return -1;
+  if (c > 128) c = 128;
+  pthread_mutex_lock(&sb_mu);
+  if (c > 0) memcpy(sb_files, tmp, (size_t)c * sizeof(sbe_file));
+  sb_nfiles = c;
+  pthread_mutex_unlock(&sb_mu);
+  *n = (size_t)c;
+  return 0;
+}
+
+static int sb_arquivo(void *m, const char *tid, size_t i, char *path, unsigned np, uint64_t *tam) {
+  (void)m; (void)tid;
+  pthread_mutex_lock(&sb_mu);
+  if (i >= (size_t)sb_nfiles) { pthread_mutex_unlock(&sb_mu); return -1; }
+  snprintf(path, np, "%s", sb_files[i].path);
+  *tam = sb_files[i].size;
+  pthread_mutex_unlock(&sb_mu);
+  return 0;
+}
+
+static int sb_preparar(void *m, const char *tid, uint32_t idx, uint64_t *rid) {
+  (void)m; (void)tid;
+  pthread_mutex_lock(&sb_mu);
+  *rid = sb_next_rid++;
+  sb_prep_rid = *rid;
+  sb_prep_idx = idx;
+  sb_prep_pending = 1;
+  pthread_mutex_unlock(&sb_mu);
+  return 0;
+}
+
+static void sb_parar_stream(void *m, const char *sid) {
+  (void)m; (void)sid;
+  pthread_mutex_lock(&sb_mu);
+  sb_prep_pending = 0;
+  pthread_mutex_unlock(&sb_mu);
+}
+
+static void sb_remover(void *m, const char *tid) {
+  (void)m;
+  if (E && tid && tid[0]) E->remove(tid);
+  pthread_mutex_lock(&sb_mu);
+  if (tid && !strcmp(tid, sb_ih)) {
+    sb_ih[0] = 0;
+    sb_prep_pending = 0;
+  }
+  pthread_mutex_unlock(&sb_mu);
+}
+
+static int sb_stats(void *m, P2pmStats *s) {
+  sbe_stats st;
+  (void)m;
+  memset(&st, 0, sizeof st);
+  if (!E || E->stats(&st) != 0) return -1;
+  s->ram_usada = st.mem_cache_used;
+  s->disco_motor = st.disk_used;
+  s->baixando_bps = st.down_bps;
+  s->baixado = st.downloaded;
+  s->pares = st.peers;
+  s->janela_apagado = st.freed;
+  s->janela_rebaixadas = st.refetched;
+  s->janela_sem_suporte = st.window_unsupported != 0;
+  return 0;
+}
+
+static const P2pmOps SB_REAIS = {
+  sb_versao, sb_criar, sb_destruir, sb_add_magnet, sb_poll,
+  sb_qtd_arquivos, sb_arquivo, sb_preparar, sb_parar_stream, sb_remover, sb_stats
+};
+
+const P2pmOps *p2pmotor_ops_reais(void) {
+  pthread_once(&sb_uma_vez, sb_carregar);
+  return sb_carregado ? &SB_REAIS : NULL;
+}
+
 #else
 
 #include "nuvio_engine/nuvio_engine.h"

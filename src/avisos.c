@@ -412,6 +412,10 @@ int avisos_enviar_diagnostico(const char *execucao_id, const char *relatorio,
   int status = 0, ok = 0;
   size_t n;
   if (registro_id && tam_registro_id) registro_id[0] = 0;
+#ifdef NV_WINDOWS
+  (void)execucao_id; (void)relatorio;
+  return 0;
+#endif
   if (!execucao_id || !*execucao_id || !relatorio || !NV_REC_URL[0]) return 0;
   if (!idHead(cab, aut, sizeof aut, via, sizeof via, chave, sizeof chave)) return 0;
   n = strlen(relatorio);
@@ -771,6 +775,10 @@ int avisos_enviar_arranque(const char *relato, const char *tv, int segundos) {
   const char *cab[2] = { "Content-Type: application/json", NULL };
   int status = 0, ok = 0;
   size_t n;
+#ifdef NV_WINDOWS
+  (void)relato; (void)tv; (void)segundos;
+  return 0;
+#endif
   if (!relato || !*relato || !NV_REC_URL[0]) return 0;
   n = strlen(relato);
   esc = malloc(n * 2 + 8);
@@ -1880,6 +1888,9 @@ void avisos_envio_auto_passo(Uint32 agora) {
 }
 
 void avisos_enviar_registro_atual(void) {
+#ifdef NV_WINDOWS
+  envMotivo = AVISOS_ENVIO_INDISPONIVEL; envioEstado = 3; return;
+#endif
   if (envioEstado == 1) return;
   envQuando = time(NULL);
   envCodigo[0] = 0; envHttp = 0;

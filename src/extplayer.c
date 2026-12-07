@@ -114,6 +114,10 @@ static void abrirExterno(const char *url, const char *titulo, const char *pkg,
 
 int extplayer_tentar(const char *url, const char *titulo, int anime,
                      void (*interno)(const char *url), void (*sair)(void)) {
+#ifdef _WIN32
+  (void)url; (void)titulo; (void)anime; (void)interno; (void)sair;
+  return 0;
+#endif
   int avisar, d, recuou;
   const char *pkg;
   if (!url || !url[0]) return 0;

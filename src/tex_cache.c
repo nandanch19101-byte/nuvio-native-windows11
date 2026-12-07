@@ -12,6 +12,8 @@
 #include <sys/statvfs.h>
 #ifndef _WIN32
 #include <sys/resource.h>
+#else
+#include <windows.h>
 #endif
 #include "cachedisco.h"
 #ifdef __linux__
@@ -3317,6 +3319,12 @@ static long memTotalMB(void) {
     } catch (e) { return 0; }
   });
   return (long)(gb * 1024.0 + 0.5);
+#elif defined(_WIN32)
+  MEMORYSTATUSEX ms;
+  ms.dwLength = sizeof ms;
+  if (GlobalMemoryStatusEx(&ms))
+    return (long)(ms.ullTotalPhys / 1048576ULL);
+  return 0;
 #else
   FILE *f = fopen("/proc/meminfo", "r");
   char linha[128];
@@ -3328,6 +3336,16 @@ static long memTotalMB(void) {
   return kb / 1024;
 #endif
 }
+
+#ifdef _WIN32
+static long memLivreMB(void) {
+  MEMORYSTATUSEX ms;
+  ms.dwLength = sizeof ms;
+  if (GlobalMemoryStatusEx(&ms))
+    return (long)(ms.ullAvailPhys / 1048576ULL);
+  return 0;
+}
+#endif
 
 // O ORCAMENTO E DECIDIDO NO ARRANQUE, PELA RAM DA TV — e nao por uma build
 // para cada modelo.
@@ -3425,6 +3443,19 @@ static int orcamentoMB(void) {
 #ifdef NV_ANDROID
   { int cap = ptv_tex_teto_mb(PTV_ANDROID, mem);
     if (mb > cap) mb = cap; }
+#endif
+#ifdef _WIN32
+  if (orcFixo == 0) {
+    long livre = memLivreMB();
+    if (livre > 0) {
+      if (livre < 768) mb = 48;
+      else if (livre < 1280) mb = 64;
+      else if (livre < 2048) mb = 96;
+      else if (livre < 4096) mb = 160;
+      else mb = 256;
+      porque = "auto (free RAM)";
+    }
+  }
 #endif
   printf("[tex] orcamento de texturas: %d MB (%s; MemTotal=%ld MB)\n", mb, porque, mem);
   fflush(stdout);

@@ -3757,7 +3757,11 @@ const char *ajustes_trailer_audio(void) {
   return (v > 0 && v < nTrAud) ? TRAUD_COD[v] : "";
 }
 int   ajustes_trailer_fonte(void)     { int v = valor[AJ_TRAILER_FONTE]; return (v >= 0 && v < nValores(AJ_TRAILER_FONTE)) ? v : 0; }
+#ifdef NV_WINDOWS
+int  ajustes_envio_auto(void)         { return 0; }
+#else
 int  ajustes_envio_auto(void)         { return lig(AJ_ENVIO_AUTO); }
+#endif
 int  ajustes_menu_explorar(void)      { return lig(AJ_MENU_EXPLORAR); }
 int  ajustes_menu_guia(void)          { return lig(AJ_MENU_GUIA); }
 int  ajustes_menu_agenda(void)        { return lig(AJ_MENU_AGENDA); }
@@ -3801,7 +3805,11 @@ static int focoTrailerMigrar(int antigo) {
   return (lig(AJ_EXPANDIR) || valor[AJ_LANDSCAPE] == 0) ? AJ_TRAILER_CARTAZ_CHEIA
                                                        : AJ_TRAILER_CARTAZ_DESLIGADO;
 }
+#ifdef NV_WINDOWS
+void ajustes_definir_envio_auto(int ligado) { (void)ligado; }
+#else
 void ajustes_definir_envio_auto(int ligado) { valor[AJ_ENVIO_AUTO] = ligado ? 0 : 1; AJ_COM_ORIGEM(AJLOG_CENTRAL, gravar()); }
+#endif
 // ARTE DO DESTAQUE ESCOLHIDA PELO DIAGNOSTICO, e so depois de a pessoa ver a
 // proposta na tela e apertar OK no botao (diagnostico.c): nunca sozinho. Os
 // dois ajustes sao locais (ver somenteDesteAparelho), entao nao ha blob de conta para
@@ -6778,6 +6786,10 @@ static int foraDestaPlataforma(int op) {
 #endif
 #if defined(NV_ANDROID) && !defined(NV_P2P_MOTOR)
   if (op == AJ_P2P_LIMITE || op == AJ_P2P_DESTINO) return 1;
+#endif
+#ifdef NV_WINDOWS
+  if (op == AJ_ENVIO_AUTO || op == AJ_ENVIAR_LOG ||
+      op == AJ_PLAYER_EXTERNO || op == AJ_PLAYER_ANIME) return 1;
 #endif
 #ifdef __EMSCRIPTEN__
   if (op == AJ_P2P_LIGADO || op == AJ_P2P_URL || op == AJ_P2P_TESTAR || op == AJ_P2P_LIMITE || op == AJ_P2P_DESTINO) return 1;
