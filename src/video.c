@@ -408,8 +408,9 @@ int video_iniciar(void) {
   if (g_mpv) return 1;
   g_mpv = mpv_create();
   if (!g_mpv) return 0;
+  const char *hw = getenv("NUVIO_HWDEC");
   mpv_set_option_string(g_mpv, "vo", "libmpv");
-  mpv_set_option_string(g_mpv, "hwdec", "d3d11va,d3d11va-copy,auto-safe");
+  mpv_set_option_string(g_mpv, "hwdec", (hw && *hw) ? hw : "d3d11va-copy,dxva2-copy,auto-copy");
   mpv_set_option_string(g_mpv, "hwdec-codecs", "all");
   mpv_set_option_string(g_mpv, "keep-open", "yes");
   mpv_set_option_string(g_mpv, "idle", "yes");
@@ -515,6 +516,7 @@ int video_gl_preparar(void) {
   glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
   glGetIntegerv(GL_VIEWPORT, prevVp);
 
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
   mpv_opengl_fbo fbo = { (int)g_mpv_fbo, w, h, GL_RGBA };
   int flip_y = 0;
   mpv_render_param rparams[] = {

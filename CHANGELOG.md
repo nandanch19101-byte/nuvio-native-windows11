@@ -1,5 +1,12 @@
 # Nuvio Native (Windows 11) — Changelog
 
+## 2026-12-23
+
+### Video Compatibility Fix
+- **Scanline / Interlaced Corruption Fix:** Switched `libmpv` hardware decoding default from zero-copy `d3d11va` to `"d3d11va-copy,dxva2-copy,auto-copy"` (with optional `NUVIO_HWDEC` override) and reset `GL_UNPACK_ALIGNMENT` to `4` before `mpv_render_context_render()`, fixing horizontal scanline artifacts on affected Windows GPUs/drivers.
+
+---
+
 ## 2026-12-07
 
 ### P2P Streaming, Auth & Performance

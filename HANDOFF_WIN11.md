@@ -35,7 +35,7 @@ python win32/make_installer.py
 ### A. Built-in `libmpv` Video Player (`src/video.c`, `src/video.h`, `src/gfx.c`, `src/gfx.h`)
 - **Why**: Upstream targeted webOS/Tizen/Android media pipelines. Windows needed a zero-external-dependency, hardware-accelerated player embedded inside the SDL/ANGLE window.
 - **What Changed**:
-  - Implemented `_WIN32` `libmpv` backend (`vo=libmpv`, `hwdec=d3d11va,d3d11va-copy,auto-safe`, `hwdec-codecs=all`).
+  - Implemented `_WIN32` `libmpv` backend (`vo=libmpv`, `hwdec=d3d11va-copy,dxva2-copy,auto-copy` with optional `NUVIO_HWDEC` env override, `hwdec-codecs=all`) and reset `GL_UNPACK_ALIGNMENT` to `4` before `mpv_render_context_render()` to avoid zero-copy D3D11/ANGLE NV12 scanline corruption on affected GPUs.
   - Added `video_gl_preparar()`, `video_gl_tex()`, and `gfx_restaurar_gl()`.
   - Set `MPV_RENDER_PARAM_FLIP_Y = 0` (fixes inverted video), `keepaspect = "no"` (prevents double black bars), observed `"dwidth"`/`"dheight"` (true display aspect), and set `video_recorte_fonte()` to `0` (prevents recursive `video-crop` feedback loops).
   - Updated `video_tocando()` to return `g_mpv_tocando && !g_mpv_pausado` and `video_pausar()` to set `"pause"` synchronously via `mpv_set_property`.
