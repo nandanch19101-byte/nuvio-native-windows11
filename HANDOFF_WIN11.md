@@ -35,7 +35,12 @@ python win32/make_installer.py
 ### A. Built-in `libmpv` Video Player (`src/video.c`, `src/video.h`, `src/gfx.c`, `src/gfx.h`)
 - **Why**: Upstream targeted webOS/Tizen/Android media pipelines. Windows needed a zero-external-dependency, hardware-accelerated player embedded inside the SDL/ANGLE window.
 - **What Changed**:
-  - Implemented `_WIN32` `libmpv` backend (`vo=libmpv`, `hwdec=d3d11va-copy,dxva2-copy,auto-copy` with optional `NUVIO_HWDEC` env override, `hwdec-codecs=all`) and reset `GL_UNPACK_ALIGNMENT` to `4` before `mpv_render_context_render()` to avoid zero-copy D3D11/ANGLE NV12 scanline corruption on affected GPUs.
+  - Implemented `_WIN32` `libmpv` backend (`vo=libmpv`, `hwdec=d3d11va-copy,dxva2-copy,auto-copy` with optional `NUVIO_HWDEC` env override, `hwdec-codecs=h264,hevc,vp9,av1`, `opengl-pbo=no`, `vd-lavc-dr=no`, `fbo-format=rgba8`).
+  - Added smooth A/V pacing defaults (`video-sync=audio`, `interpolation=no`, `scale=bilinear`, `cscale=bilinear`, `dscale=bilinear`, `dither-depth=auto`, `demuxer-readahead-secs=20`) and kept the auto free-RAM profile.
+  - Upgraded ANGLE context creation (`src/main.c`) to try **OpenGL ES 3.0** first with automatic **GLES 2.0** fallback, added optional `NUVIO_ANGLE_PLATFORM` env var (`ANGLE_DEFAULT_PLATFORM`), logged `GL_VENDOR | GL_RENDERER | GL_VERSION`, and kept `SDL_GL_SetSwapInterval(1)` constant on `_WIN32` (skipping double-sleep `SDL_Delay` in `player_frame_wait`).
+  - Exported `NvOptimusEnablement` and `AmdPowerXpressRequestHighPerformance` in `win32/win_sys.c` so hybrid-GPU laptops prefer the discrete GPU.
+  - In `video_gl_preparar()`: guarded against transient `0x0` resize events, passed `internal_format = 0` to `mpv_opengl_fbo`, checked `glCheckFramebufferStatus`, reset `GL_PIXEL_UNPACK_BUFFER` (GLES3), `GL_UNPACK_ALIGNMENT = 4`, and ES3 unpack row/skip params before `glTexImage2D`/`mpv_render_context_render()`, throttled render error logs, and observed/logged `hwdec-current`, `video-codec`, `video-params/pixelformat`, and `video-params/hw-pixelformat`.
+  - In `gfx_restaurar_gl()` (`src/gfx.c`): also restored `glColorMask`, `GL_ELEMENT_ARRAY_BUFFER = 0`, `GL_UNPACK_ALIGNMENT = 4`, and `glBindTexture(GL_TEXTURE_2D, 0)`.
   - Added `video_gl_preparar()`, `video_gl_tex()`, and `gfx_restaurar_gl()`.
   - Set `MPV_RENDER_PARAM_FLIP_Y = 0` (fixes inverted video), `keepaspect = "no"` (prevents double black bars), observed `"dwidth"`/`"dheight"` (true display aspect), and set `video_recorte_fonte()` to `0` (prevents recursive `video-crop` feedback loops).
   - Updated `video_tocando()` to return `g_mpv_tocando && !g_mpv_pausado` and `video_pausar()` to set `"pause"` synchronously via `mpv_set_property`.

@@ -2,7 +2,12 @@
 
 ## 2026-12-23
 
-### Video Compatibility Fix
+### Video Compatibility & Smoothness Fixes
+- **Hybrid-GPU Adapter Hints (`win32/win_sys.c`):** Exported `NvOptimusEnablement = 1` and `AmdPowerXpressRequestHighPerformance = 1` so Windows + ANGLE target the discrete GPU on Optimus / AMD PowerXpress laptops.
+- **ANGLE OpenGL ES 3.0 Upgrade (`src/main.c`):** Requests ANGLE GLES 3.0 first on Windows with automatic fallback to GLES 2.0, adds optional `NUVIO_ANGLE_PLATFORM` env var (`ANGLE_DEFAULT_PLATFORM`), and logs `GL_VENDOR | GL_RENDERER | GL_VERSION` at startup.
+- **`libmpv` Hardening & Diagnostics (`src/video.c`):** Narrowed `hwdec-codecs` to `h264,hevc,vp9,av1`, set `opengl-pbo=no`, `vd-lavc-dr=no`, `fbo-format=rgba8`, passed `internal_format = 0` in `mpv_opengl_fbo`, checked FBO completeness and throttled `mpv_render_context_render()` errors, reset `GL_PIXEL_UNPACK_BUFFER` / unpack row/skip state (GLES3) + `GL_UNPACK_ALIGNMENT = 4`, avoided `0x0` FBO reallocations, and logged `hwdec-current` / `video-codec` / `pixelformat` / `hw-pixelformat` on file load and change (plus a hint for `NUVIO_HWDEC=cuda-copy` / `no` on error).
+- **Complete GL State Restoration (`src/gfx.c`):** `gfx_restaurar_gl()` now also restores `glColorMask`, `GL_ELEMENT_ARRAY_BUFFER = 0`, `GL_UNPACK_ALIGNMENT = 4`, and `glBindTexture(GL_TEXTURE_2D, 0)`.
+- **Frame Pacing & Smoothness (`src/main.c`, `src/video.c`):** Kept `SDL_GL_SetSwapInterval(1)` constant on Windows (no mid-playback VSync toggling), skipped manual `SDL_Delay` in `player_frame_wait()` on Windows, and configured `video-sync=audio`, `interpolation=no`, `bilinear` scalers, `dither-depth=auto`, and `demuxer-readahead-secs=20`.
 - **Scanline / Interlaced Corruption Fix:** Switched `libmpv` hardware decoding default from zero-copy `d3d11va` to `"d3d11va-copy,dxva2-copy,auto-copy"` (with optional `NUVIO_HWDEC` override) and reset `GL_UNPACK_ALIGNMENT` to `4` before `mpv_render_context_render()`, fixing horizontal scanline artifacts on affected Windows GPUs/drivers.
 
 ---

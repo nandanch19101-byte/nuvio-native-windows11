@@ -16,6 +16,12 @@
 #include "compat_inc/sys/statvfs.h"
 #include "compat_inc/sys/file.h"
 
+/* Hint hybrid-GPU drivers (NVIDIA Optimus / AMD PowerXpress) to run on dGPU. */
+#ifdef _WIN32
+__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+#endif
+
 /* ---- dlfcn -------------------------------------------------------------- */
 static _Thread_local char g_dl_err[256];
 

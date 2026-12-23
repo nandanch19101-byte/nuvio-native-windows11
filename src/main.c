@@ -1143,6 +1143,14 @@ int main(int argc, char **argv) {
   // nao usa SDL_Delay: cede pelo rAF (nv_ceder_quadro).
   SDL_SetHint(SDL_HINT_EMSCRIPTEN_ASYNCIFY, "0");
 #endif
+#ifdef _WIN32
+  { const char *plat = getenv("NUVIO_ANGLE_PLATFORM");
+    if (plat && *plat) {
+      _putenv_s("ANGLE_DEFAULT_PLATFORM", plat);
+      printf("[win32] ANGLE_DEFAULT_PLATFORM=%s (from NUVIO_ANGLE_PLATFORM)\n", plat);
+      fflush(stdout);
+    } }
+#endif
   NV_ETAPA("SDL_Init");
   arranque_etapa("SDL_Init");
   if (SDL_Init(SDL_INIT_VIDEO) != 0) { printf("SDL_Init: %s\n", SDL_GetError()); return 1; }
@@ -1163,11 +1171,15 @@ int main(int argc, char **argv) {
 #else
 #ifdef _WIN32
   SDL_SetHint(SDL_HINT_OPENGL_ES_DRIVER, "1");
-#endif
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
 #ifdef NV_LINUX_DESKTOP
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#endif
 #endif
   // Canal alpha no framebuffer. Sem ele a superficie nao tem como ficar
   // transparente, e o plano de video do aparelho — que fica ATRAS da janela e
@@ -1513,7 +1525,25 @@ int main(int argc, char **argv) {
   }
   nv_log_egl();
 #endif
-#ifdef NV_LINUX_DESKTOP
+#ifdef _WIN32
+  if (!ctx) {
+    printf("[win32] GLES 3.0 context failed (%s); falling back to GLES 2.0\n", SDL_GetError());
+    fflush(stdout);
+    if (win) SDL_DestroyWindow(win);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    win = SDL_CreateWindow(windowTitle, SDL_WINDOWPOS_CENTERED,
+                           SDL_WINDOWPOS_CENTERED, pedeW, pedeH, flags);
+    ctx = win ? SDL_GL_CreateContext(win) : NULL;
+  }
+  if (!ctx) {
+    printf("[win32] sem contexto GLES (3.0 e 2.0 falharam): %s\n", SDL_GetError());
+    fflush(stdout);
+    if (win) SDL_DestroyWindow(win);
+    SDL_Quit();
+    return 2;
+  }
+#elif defined(NV_LINUX_DESKTOP)
   if (!ctx) {
     printf("[linux] sem contexto GLES2: %s\n", SDL_GetError());
     SDL_DestroyWindow(win); SDL_Quit(); return 2;
@@ -1617,7 +1647,8 @@ int main(int argc, char **argv) {
   // aspect ratio before positioning the first native video plane.
   layout_tela_definir(dw, dh);
 #endif
-  printf("GPU: %s | %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
+  printf("GPU: %s | %s | %s\n", glGetString(GL_VENDOR), glGetString(GL_RENDERER), glGetString(GL_VERSION));
+  fflush(stdout);
   printf("janela=%dx%d drawable=%dx%d\n", jw, jh, dw, dh);
   // O plano de video e posicionado em pixels da superficie, o layout em 1920x1080
   // (#176: com drawable 3840x2160 o video ocupava um quarto da tela).
@@ -2443,14 +2474,14 @@ int main(int argc, char **argv) {
     t0 = NV_T0();
     int playerUi = player_ui_frame(player_aberto(), gfx_n_rect, gfx_n_outros);
     if (playerUi != playerUiPrevious) {
-#if !defined(__APPLE__) && !defined(__EMSCRIPTEN__)
+#if !defined(__APPLE__) && !defined(__EMSCRIPTEN__) && !defined(_WIN32)
       SDL_GL_SetSwapInterval(playerUi ? 0 : 1);
 #endif
       playerUiPrevious = playerUi;
     }
     if (!nvPrimeiroQuadroFeito) arranque_etapa("primeiro SwapWindow");
     SDL_GL_SwapWindow(win);
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(_WIN32)
     { unsigned wait = player_frame_wait(playerUi, SDL_GetTicks() - frameStarted);
       if (wait) SDL_Delay(wait); }
 #else

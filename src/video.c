@@ -315,11 +315,28 @@ static unsigned  sessao;
 #include <mpv/render_gl.h>
 #include "gl_compat.h"
 
+#ifndef GL_PIXEL_UNPACK_BUFFER
+#define GL_PIXEL_UNPACK_BUFFER 0x88EC
+#endif
+#ifndef GL_UNPACK_ROW_LENGTH
+#define GL_UNPACK_ROW_LENGTH 0x0CF2
+#endif
+#ifndef GL_UNPACK_SKIP_ROWS
+#define GL_UNPACK_SKIP_ROWS 0x0CF3
+#endif
+#ifndef GL_UNPACK_SKIP_PIXELS
+#define GL_UNPACK_SKIP_PIXELS 0x0CF4
+#endif
+
 static VideoSimulacao SIM;
 static mpv_handle *g_mpv;
 static mpv_render_context *g_mpv_gl;
 static GLuint g_mpv_fbo, g_mpv_tex;
 static int g_mpv_fbo_w, g_mpv_fbo_h;
+static int g_mpv_fbo_err_logged;
+static Uint32 g_mpv_render_err_at;
+static int g_mpv_is_gles3 = -1;
+static char g_mpv_last_dec[256];
 static int g_mpv_sw = 1280, g_mpv_sh = 720;
 static volatile int g_mpv_redraw, g_mpv_has_frame;
 static int g_mpv_ativo, g_mpv_iniciando, g_mpv_pronto, g_mpv_tocando;
@@ -331,6 +348,35 @@ static char g_mpv_erro[256], winCabsHttp[2048];
 static VideoFaixa g_mpv_audios[NV_FAIXA_MAX], g_mpv_legs[NV_FAIXA_MAX];
 static int g_mpv_n_audio, g_mpv_n_leg, g_mpv_audio_cur, g_mpv_leg_cur = -1;
 static int g_mpv_audio_ids[NV_FAIXA_MAX], g_mpv_leg_ids[NV_FAIXA_MAX];
+
+static int mpv_is_gles3(void) {
+  if (g_mpv_is_gles3 < 0) {
+    const char *ver = (const char *)glGetString(GL_VERSION);
+    g_mpv_is_gles3 = (ver && strstr(ver, "OpenGL ES 3.") != NULL) ? 1 : 0;
+  }
+  return g_mpv_is_gles3;
+}
+
+static void mpv_log_decoder_info(const char *tag) {
+  if (!g_mpv) return;
+  char *hwcur = mpv_get_property_string(g_mpv, "hwdec-current");
+  char *vcodec = mpv_get_property_string(g_mpv, "video-codec");
+  char *pix = mpv_get_property_string(g_mpv, "video-params/pixelformat");
+  char *hwpix = mpv_get_property_string(g_mpv, "video-params/hw-pixelformat");
+  char sig[256];
+  snprintf(sig, sizeof sig, "hwdec=%s codec=%s pix=%s hwpix=%s",
+           hwcur ? hwcur : "-", vcodec ? vcodec : "-",
+           pix ? pix : "-", hwpix ? hwpix : "-");
+  if (strcmp(sig, g_mpv_last_dec) != 0) {
+    snprintf(g_mpv_last_dec, sizeof g_mpv_last_dec, "%s", sig);
+    printf("[video] %s: %s\n", tag ? tag : "decoder", sig);
+    fflush(stdout);
+  }
+  if (hwcur) mpv_free(hwcur);
+  if (vcodec) mpv_free(vcodec);
+  if (pix) mpv_free(pix);
+  if (hwpix) mpv_free(hwpix);
+}
 
 static void *mpv_gl_get_proc(void *ctx, const char *name) {
   (void)ctx;
@@ -409,9 +455,20 @@ int video_iniciar(void) {
   g_mpv = mpv_create();
   if (!g_mpv) return 0;
   const char *hw = getenv("NUVIO_HWDEC");
+  const char *hw_eff = (hw && *hw) ? hw : "d3d11va-copy,dxva2-copy,auto-copy";
   mpv_set_option_string(g_mpv, "vo", "libmpv");
-  mpv_set_option_string(g_mpv, "hwdec", (hw && *hw) ? hw : "d3d11va-copy,dxva2-copy,auto-copy");
-  mpv_set_option_string(g_mpv, "hwdec-codecs", "all");
+  mpv_set_option_string(g_mpv, "hwdec", hw_eff);
+  mpv_set_option_string(g_mpv, "hwdec-codecs", "h264,hevc,vp9,av1");
+  mpv_set_option_string(g_mpv, "opengl-pbo", "no");
+  mpv_set_option_string(g_mpv, "vd-lavc-dr", "no");
+  mpv_set_option_string(g_mpv, "fbo-format", "rgba8");
+  mpv_set_option_string(g_mpv, "video-sync", "audio");
+  mpv_set_option_string(g_mpv, "interpolation", "no");
+  mpv_set_option_string(g_mpv, "scale", "bilinear");
+  mpv_set_option_string(g_mpv, "cscale", "bilinear");
+  mpv_set_option_string(g_mpv, "dscale", "bilinear");
+  mpv_set_option_string(g_mpv, "dither-depth", "auto");
+  mpv_set_option_string(g_mpv, "demuxer-readahead-secs", "20");
   mpv_set_option_string(g_mpv, "keep-open", "yes");
   mpv_set_option_string(g_mpv, "idle", "yes");
   mpv_set_option_string(g_mpv, "osc", "no");
@@ -422,6 +479,7 @@ int video_iniciar(void) {
   mpv_set_option_string(g_mpv, "audio-display", "no");
   mpv_set_option_string(g_mpv, "sub-auto", "fuzzy");
   mpv_set_option_string(g_mpv, "keepaspect", "no");
+  printf("[video] hwdec=%s hwdec-codecs=h264,hevc,vp9,av1 opengl-pbo=no vd-lavc-dr=no fbo-format=rgba8\n", hw_eff);
   {
     MEMORYSTATUSEX ms;
     ULONGLONG availMb = 2048;
@@ -462,7 +520,12 @@ int video_iniciar(void) {
   mpv_observe_property(g_mpv, 7, "dheight", MPV_FORMAT_INT64);
   mpv_observe_property(g_mpv, 8, "video-params/w", MPV_FORMAT_INT64);
   mpv_observe_property(g_mpv, 9, "video-params/h", MPV_FORMAT_INT64);
+  mpv_observe_property(g_mpv, 10, "hwdec-current", MPV_FORMAT_STRING);
+  mpv_observe_property(g_mpv, 11, "video-codec", MPV_FORMAT_STRING);
+  mpv_observe_property(g_mpv, 12, "video-params/pixelformat", MPV_FORMAT_STRING);
+  mpv_observe_property(g_mpv, 13, "video-params/hw-pixelformat", MPV_FORMAT_STRING);
   printf("[video] libmpv initialized\n");
+  fflush(stdout);
   return 1;
 }
 
@@ -493,8 +556,13 @@ int video_gl_preparar(void) {
   if (!(flags & MPV_RENDER_UPDATE_FRAME) && !g_mpv_redraw) return touched;
   g_mpv_redraw = 0;
 
-  int w = g_mpv_sw > 0 ? g_mpv_sw : 1920;
-  int h = g_mpv_sh > 0 ? g_mpv_sh : 1080;
+  int w = g_mpv_sw;
+  int h = g_mpv_sh;
+  if (w <= 0 || h <= 0) {
+    if (g_mpv_fbo_w > 0 && g_mpv_fbo_h > 0) { w = g_mpv_fbo_w; h = g_mpv_fbo_h; }
+    else return touched;
+  }
+  int es3 = mpv_is_gles3();
   if (!g_mpv_fbo) glGenFramebuffers(1, &g_mpv_fbo);
   if (!g_mpv_tex) {
     glGenTextures(1, &g_mpv_tex);
@@ -504,28 +572,51 @@ int video_gl_preparar(void) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
   }
-  if (w != g_mpv_fbo_w || h != g_mpv_fbo_h) {
-    glBindTexture(GL_TEXTURE_2D, g_mpv_tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glBindFramebuffer(GL_FRAMEBUFFER, g_mpv_fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_mpv_tex, 0);
-    g_mpv_fbo_w = w; g_mpv_fbo_h = h;
-  }
 
   GLint prevFbo = 0, prevVp[4] = {0};
   glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
   glGetIntegerv(GL_VIEWPORT, prevVp);
 
+  if (es3) glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-  mpv_opengl_fbo fbo = { (int)g_mpv_fbo, w, h, GL_RGBA };
+  if (es3) {
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+  }
+
+  if (w != g_mpv_fbo_w || h != g_mpv_fbo_h) {
+    glBindTexture(GL_TEXTURE_2D, g_mpv_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_mpv_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_mpv_tex, 0);
+    GLenum fbStatus = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (fbStatus != GL_FRAMEBUFFER_COMPLETE && !g_mpv_fbo_err_logged) {
+      g_mpv_fbo_err_logged = 1;
+      printf("[video] FBO incomplete (status=0x%x, %dx%d)\n", (unsigned)fbStatus, w, h);
+      fflush(stdout);
+    }
+    g_mpv_fbo_w = w; g_mpv_fbo_h = h;
+  }
+
+  mpv_opengl_fbo fbo = { (int)g_mpv_fbo, w, h, 0 };
   int flip_y = 0;
   mpv_render_param rparams[] = {
     { MPV_RENDER_PARAM_OPENGL_FBO, &fbo },
     { MPV_RENDER_PARAM_FLIP_Y, &flip_y },
     { MPV_RENDER_PARAM_INVALID, NULL }
   };
-  mpv_render_context_render(g_mpv_gl, rparams);
-  g_mpv_has_frame = 1;
+  int rrc = mpv_render_context_render(g_mpv_gl, rparams);
+  if (rrc < 0) {
+    Uint32 now = SDL_GetTicks();
+    if (!g_mpv_render_err_at || (now - g_mpv_render_err_at) >= 5000) {
+      g_mpv_render_err_at = now ? now : 1;
+      printf("[video] mpv_render_context_render failed: %s (%d)\n", mpv_error_string(rrc), rrc);
+      fflush(stdout);
+    }
+  } else {
+    g_mpv_has_frame = 1;
+  }
 
   glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
   glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
@@ -585,7 +676,9 @@ void video_bombear(void) {
         break;
       case MPV_EVENT_FILE_LOADED:
         g_mpv_iniciando = 0; g_mpv_pronto = 1; g_mpv_tocando = 1;
+        g_mpv_last_dec[0] = 0;
         mpv_ler_tracks();
+        mpv_log_decoder_info("file-loaded");
         break;
       case MPV_EVENT_END_FILE: {
         mpv_event_end_file *ef = (mpv_event_end_file *)ev->data;
@@ -595,6 +688,8 @@ void video_bombear(void) {
         } else if (ef && ef->reason == MPV_END_FILE_REASON_ERROR) {
           g_mpv_falhou = 1;
           snprintf(g_mpv_erro, sizeof g_mpv_erro, "%s", mpv_error_string(ef->error));
+          printf("[video] playback error: %s (tip: try NUVIO_HWDEC=cuda-copy or NUVIO_HWDEC=no)\n", g_mpv_erro);
+          fflush(stdout);
         }
         break;
       }
@@ -614,6 +709,7 @@ void video_bombear(void) {
         else if (ev->reply_userdata == 7 && p->format == MPV_FORMAT_INT64) g_mpv_h = (int)*(int64_t *)p->data;
         else if (ev->reply_userdata == 8 && p->format == MPV_FORMAT_INT64) g_mpv_raw_w = (int)*(int64_t *)p->data;
         else if (ev->reply_userdata == 9 && p->format == MPV_FORMAT_INT64) g_mpv_raw_h = (int)*(int64_t *)p->data;
+        else if (ev->reply_userdata >= 10 && ev->reply_userdata <= 13) mpv_log_decoder_info("decoder");
         break;
       }
       default: break;
