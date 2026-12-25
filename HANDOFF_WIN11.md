@@ -76,8 +76,10 @@ python win32/make_installer.py
 ### F. Borderless Fullscreen, Auto-Hide Controls & RAM Meter (`src/main.c`)
 - **Why**: Windowed startup/titlebar clipped or obstructed video, and `/proc/self/statm` returned `0 MB` in the top-right performance meter on Windows.
 - **What Changed**:
-  - Window created with `SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_BORDERLESS`.
+  - Window created with `SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_BORDERLESS`, with `F11` / `Alt+Enter` toggle to a centered `1280x720` resizable window.
   - Added auto-hiding top-right macOS-style Minimize/Exit buttons (`winControlsEvent`/`winControlsDraw`) that hide during active video playback and reappear on mouse/keyboard activity.
+  - Kept `SDL_GL_SetSwapInterval(1)` during `playerUi` on `_WIN32` + `timeBeginPeriod(1)` (`-lwinmm`) so UI stays at monitor refresh rate (60 FPS) even when playing 24 FPS video.
+  - Added `video_encerrar()` on shutdown and an async GitHub Release update checker (`winCheckUpdatesThread`).
   - Updated `rssMB()` to call `GetProcessMemoryInfo` (`<psapi.h>`, linked `-lpsapi`).
 - **How It Works**: `rssMB()` reports live `WorkingSetSize` in MB to the performance HUD and logs.
 

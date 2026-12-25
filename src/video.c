@@ -506,6 +506,8 @@ int video_iniciar(void) {
   }
   mpv_set_option_string(g_mpv, "demuxer-donate-buffer", "yes");
   mpv_set_option_string(g_mpv, "icc-profile-auto", "no");
+  mpv_set_option_string(g_mpv, "tone-mapping", "bt.2446a");
+  mpv_set_option_string(g_mpv, "target-peak", "auto");
   if (mpv_initialize(g_mpv) < 0) {
     mpv_destroy(g_mpv);
     g_mpv = NULL;
@@ -556,11 +558,20 @@ int video_gl_preparar(void) {
   if (!(flags & MPV_RENDER_UPDATE_FRAME) && !g_mpv_redraw) return touched;
   g_mpv_redraw = 0;
 
-  int w = g_mpv_sw;
-  int h = g_mpv_sh;
-  if (w <= 0 || h <= 0) {
-    if (g_mpv_fbo_w > 0 && g_mpv_fbo_h > 0) { w = g_mpv_fbo_w; h = g_mpv_fbo_h; }
-    else return touched;
+  int w = g_mpv_sw > 0 ? g_mpv_sw : 1920;
+  int h = g_mpv_sh > 0 ? g_mpv_sh : 1080;
+  if (g_mpv_sw == 1280 && g_mpv_sh == 720) {
+    SDL_Window *curWin = SDL_GL_GetCurrentWindow();
+    int dw = 0, dh = 0;
+    if (curWin) SDL_GL_GetDrawableSize(curWin, &dw, &dh);
+    if (dw > 0 && dh > 0) {
+      w = (g_mpv_w > 0 && g_mpv_w < dw) ? g_mpv_w : dw;
+      h = (g_mpv_h > 0 && g_mpv_h < dh) ? g_mpv_h : dh;
+      if (w < 640) w = 640;
+      if (w > 3840) w = 3840;
+      if (h < 360) h = 360;
+      if (h > 2160) h = 2160;
+    }
   }
   int es3 = mpv_is_gles3();
   if (!g_mpv_fbo) glGenFramebuffers(1, &g_mpv_fbo);
@@ -821,7 +832,37 @@ void video_legenda_externa(const char *u) {
     mpv_command_async(g_mpv, 0, cmd);
   }
 }
-void video_legenda_estilo(const VideoLegendaEstilo *e) { (void)e; }
+void video_legenda_estilo(const VideoLegendaEstilo *e) {
+  if (!g_mpv || !e) return;
+  static const unsigned legRgb[VIDEO_LEG_NCORES] = {
+    0xffffffu, 0xffde30u, 0x40e070u, 0x4e9cffu, 0xff5050u, 0xc0c0c0u
+  };
+  static const unsigned opAlpha[4] = { 0xffu, 0xbfu, 0x80u, 0x40u };
+  static const unsigned bgAlpha[5] = { 0x00u, 0x40u, 0x80u, 0xbfu, 0xffu };
+  double fsz = (e->tamanho > 0 ? (double)e->tamanho : 120.0) * 55.0 / 120.0;
+  mpv_set_property_async(g_mpv, 0, "sub-font-size", MPV_FORMAT_DOUBLE, &fsz);
+  unsigned rgb = legRgb[(e->cor >= 0 && e->cor < VIDEO_LEG_NCORES) ? e->cor : 0];
+  unsigned a = opAlpha[(e->opacidade >= 0 && e->opacidade < 4) ? e->opacidade : 0];
+  char col[16];
+  snprintf(col, sizeof col, "#%02X%06X", a, rgb);
+  mpv_set_property_string(g_mpv, "sub-color", col);
+  unsigned ba = bgAlpha[(e->fundo >= 0 && e->fundo < 5) ? e->fundo : 0];
+  snprintf(col, sizeof col, "#%02X000000", ba);
+  mpv_set_property_string(g_mpv, "sub-back-color", col);
+  double bsz = (e->borda == 1) ? 2.5 : 0.0;
+  double shd = (e->borda == 2) ? 2.0 : 0.0;
+  mpv_set_property_async(g_mpv, 0, "sub-border-size", MPV_FORMAT_DOUBLE, &bsz);
+  mpv_set_property_async(g_mpv, 0, "sub-shadow-offset", MPV_FORMAT_DOUBLE, &shd);
+  if (e->corBorda >= 0) {
+    snprintf(col, sizeof col, "#FF%06X", video_legenda_borda_rgb(e->corBorda));
+    mpv_set_property_string(g_mpv, "sub-border-color", col);
+  }
+  int64_t pos = 100 - (e->posicao >= 0 && e->posicao <= 7 ? e->posicao : 0) * 3;
+  mpv_set_property_async(g_mpv, 0, "sub-pos", MPV_FORMAT_INT64, &pos);
+  double del = (double)e->atrasoMs / 1000.0;
+  mpv_set_property_async(g_mpv, 0, "sub-delay", MPV_FORMAT_DOUBLE, &del);
+  mpv_set_property_string(g_mpv, "sub-bold", e->negrito ? "yes" : "no");
+}
 void video_definir_mp4(int m) { (void)m; }
 void video_definir_reconexao(int sim) { (void)sim; }
 int  video_recarregar(void) { return 0; }
@@ -940,7 +981,37 @@ void video_escolher_audio(int i) { (void)i; }
 void video_escolher_legenda(int i) { (void)i; }
 int  video_legenda_nativa(char *d, int t) { (void)t; if (d) d[0] = 0; return 0; }
 void video_legenda_externa(const char *u) { (void)u; }
-void video_legenda_estilo(const VideoLegendaEstilo *e) { (void)e; }
+void video_legenda_estilo(const VideoLegendaEstilo *e) {
+  if (!g_mpv || !e) return;
+  static const unsigned legRgb[VIDEO_LEG_NCORES] = {
+    0xffffffu, 0xffde30u, 0x40e070u, 0x4e9cffu, 0xff5050u, 0xc0c0c0u
+  };
+  static const unsigned opAlpha[4] = { 0xffu, 0xbfu, 0x80u, 0x40u };
+  static const unsigned bgAlpha[5] = { 0x00u, 0x40u, 0x80u, 0xbfu, 0xffu };
+  double fsz = (e->tamanho > 0 ? (double)e->tamanho : 120.0) * 55.0 / 120.0;
+  mpv_set_property_async(g_mpv, 0, "sub-font-size", MPV_FORMAT_DOUBLE, &fsz);
+  unsigned rgb = legRgb[(e->cor >= 0 && e->cor < VIDEO_LEG_NCORES) ? e->cor : 0];
+  unsigned a = opAlpha[(e->opacidade >= 0 && e->opacidade < 4) ? e->opacidade : 0];
+  char col[16];
+  snprintf(col, sizeof col, "#%02X%06X", a, rgb);
+  mpv_set_property_string(g_mpv, "sub-color", col);
+  unsigned ba = bgAlpha[(e->fundo >= 0 && e->fundo < 5) ? e->fundo : 0];
+  snprintf(col, sizeof col, "#%02X000000", ba);
+  mpv_set_property_string(g_mpv, "sub-back-color", col);
+  double bsz = (e->borda == 1) ? 2.5 : 0.0;
+  double shd = (e->borda == 2) ? 2.0 : 0.0;
+  mpv_set_property_async(g_mpv, 0, "sub-border-size", MPV_FORMAT_DOUBLE, &bsz);
+  mpv_set_property_async(g_mpv, 0, "sub-shadow-offset", MPV_FORMAT_DOUBLE, &shd);
+  if (e->corBorda >= 0) {
+    snprintf(col, sizeof col, "#FF%06X", video_legenda_borda_rgb(e->corBorda));
+    mpv_set_property_string(g_mpv, "sub-border-color", col);
+  }
+  int64_t pos = 100 - (e->posicao >= 0 && e->posicao <= 7 ? e->posicao : 0) * 3;
+  mpv_set_property_async(g_mpv, 0, "sub-pos", MPV_FORMAT_INT64, &pos);
+  double del = (double)e->atrasoMs / 1000.0;
+  mpv_set_property_async(g_mpv, 0, "sub-delay", MPV_FORMAT_DOUBLE, &del);
+  mpv_set_property_string(g_mpv, "sub-bold", e->negrito ? "yes" : "no");
+}
 void video_definir_mp4(int m) { (void)m; }
 void video_definir_reconexao(int sim) { (void)sim; }
 int  video_recarregar(void) { return 0; }

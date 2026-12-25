@@ -71,8 +71,19 @@ static char sb_ih[41];
 static uint64_t sb_add_rid, sb_prep_rid;
 static int sb_added_emitted, sb_meta_emitted, sb_prep_pending;
 static uint32_t sb_prep_idx;
-static sbe_file sb_files[128];
-static int sb_nfiles;
+static sbe_file *sb_files;
+static int sb_nfiles, sb_files_cap;
+
+static int sb_ensure_files(int need) {
+  if (need <= sb_files_cap) return 1;
+  int cap = sb_files_cap > 0 ? sb_files_cap : 128;
+  while (cap < need) cap *= 2;
+  sbe_file *p = (sbe_file *)realloc(sb_files, (size_t)cap * sizeof(sbe_file));
+  if (!p) return 0;
+  sb_files = p;
+  sb_files_cap = cap;
+  return 1;
+}
 
 static void sb_carregar(void) {
   char path[1024] = "";
@@ -157,6 +168,10 @@ static void sb_destruir(void *m) {
   sb_running = 0;
   sb_ih[0] = 0;
   sb_prep_pending = 0;
+  free(sb_files);
+  sb_files = NULL;
+  sb_nfiles = 0;
+  sb_files_cap = 0;
   pthread_mutex_unlock(&sb_mu);
   if (E) E->stop();
 }
@@ -210,21 +225,27 @@ static int sb_poll(void *m, P2pmEvento *ev) {
   }
 
   if (!meta_em) {
-    sbe_file tmp[128];
-    int n = E->files(ih, tmp, 128);
+    int cap = sb_files_cap > 0 ? sb_files_cap : 256;
+    sbe_file *tmp = (sbe_file *)malloc((size_t)cap * sizeof(sbe_file));
+    int n = tmp ? E->files(ih, tmp, cap) : -1;
+    if (n == cap && cap < 4096) {
+      sbe_file *tmp2 = (sbe_file *)realloc(tmp, 4096 * sizeof(sbe_file));
+      if (tmp2) { tmp = tmp2; n = E->files(ih, tmp, 4096); }
+    }
     if (n >= 0) {
       pthread_mutex_lock(&sb_mu);
-      if (n > 128) n = 128;
-      if (n > 0) memcpy(sb_files, tmp, (size_t)n * sizeof(sbe_file));
-      sb_nfiles = n;
+      if (n > 0 && sb_ensure_files(n)) memcpy(sb_files, tmp, (size_t)n * sizeof(sbe_file));
+      sb_nfiles = (n > 0 && sb_files_cap >= n) ? n : 0;
       sb_meta_emitted = 1;
       pthread_mutex_unlock(&sb_mu);
+      free(tmp);
       ev->tipo = P2PM_EV_META;
       ev->rid = add_rid;
       snprintf(ev->tid, sizeof ev->tid, "%s", ih);
       return 1;
     } else if (n == -2) {
       const char *er = E->error(ih);
+      free(tmp);
       pthread_mutex_lock(&sb_mu);
       sb_meta_emitted = 1;
       pthread_mutex_unlock(&sb_mu);
@@ -234,6 +255,7 @@ static int sb_poll(void *m, P2pmEvento *ev) {
       snprintf(ev->msg, sizeof ev->msg, "%s", er ? er : "torrent metadata error");
       return 1;
     }
+    free(tmp);
     return 0;
   }
 
@@ -266,18 +288,21 @@ static int sb_poll(void *m, P2pmEvento *ev) {
 }
 
 static int sb_qtd_arquivos(void *m, const char *tid, size_t *n) {
-  sbe_file tmp[128];
+  int cap = 4096;
+  sbe_file *tmp;
   int c;
   (void)m;
   *n = 0;
   if (!E || !tid || !tid[0]) return -1;
-  c = E->files(tid, tmp, 128);
-  if (c < 0) return -1;
-  if (c > 128) c = 128;
+  tmp = (sbe_file *)malloc((size_t)cap * sizeof(sbe_file));
+  if (!tmp) return -1;
+  c = E->files(tid, tmp, cap);
+  if (c < 0) { free(tmp); return -1; }
   pthread_mutex_lock(&sb_mu);
-  if (c > 0) memcpy(sb_files, tmp, (size_t)c * sizeof(sbe_file));
-  sb_nfiles = c;
+  if (c > 0 && sb_ensure_files(c)) memcpy(sb_files, tmp, (size_t)c * sizeof(sbe_file));
+  sb_nfiles = (c > 0 && sb_files_cap >= c) ? c : 0;
   pthread_mutex_unlock(&sb_mu);
+  free(tmp);
   *n = (size_t)c;
   return 0;
 }

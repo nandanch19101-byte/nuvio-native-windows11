@@ -42,6 +42,7 @@
 #include "posplay.h"
 #include "extras.h"
 #include "video.h"
+#include "p2pmotor.h"
 #include "seekprobe.h"
 #include "faixas.h"
 #include "gfx.h"
@@ -4376,6 +4377,15 @@ void player_evento(const SDL_Event *e) {
     alternarTocando(); botao = PLR_PLAY; barraFoco = 0; skipFoco = 0;
     acordar(); return;
   }
+  if (k == SDLK_AUDIOSTOP) {
+    if (tocando) alternarTocando();
+    acordar(); return;
+  }
+  if ((k == SDLK_AUDIOPREV || k == SDLK_AUDIONEXT) && !ehCanal()) {
+    acordar();
+    saltar(k == SDLK_AUDIONEXT ? 1 : -1, e->key.repeat);
+    return;
+  }
   if (pausao_visivel()) {
     int r = pausao_evento(e);
     if (r == PAUSAO_RETOMAR) { alternarTocando(); acordar(); return; }
@@ -7119,6 +7129,20 @@ static float fileiraFormato(Uint32 agora, float x, float y, float ac, int medir,
           xi += p[i].w + FMT_PIL_SEP;
         } }
       x += W; k = m;
+    }
+    if (p2pmotor_ativo()) {
+      P2pmEstado pe;
+      p2pmotor_estado(&pe);
+      if (pe.ativo) {
+        char p2pTxt[64];
+        double mbps = (double)pe.baixando_bps / 1048576.0;
+        snprintf(p2pTxt, sizeof p2pTxt, "%u peers · %.1f MB/s", pe.pares, mbps);
+        TxtLinha pl = txt_linha(TXT_CAPTION, p2pTxt, 140, 220, 255, 255);
+        float pw = (float)pl.w + FMT_PIL_PAD * 2.0f;
+        x += 10.0f;
+        plrui_material_video((GfxRect){ x, y, pw, H }, H * 0.5f, ac);
+        txt_desenhar_alpha(pl, x + FMT_PIL_PAD, y + (H - (float)pl.h) * 0.5f, ac);
+      }
     }
   } else {
     for (i = 0; i < n; i++) {

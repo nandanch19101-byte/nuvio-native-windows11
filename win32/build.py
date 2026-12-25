@@ -91,6 +91,7 @@ LDFLAGS = [
     "-ladvapi32",
     "-lcomdlg32",
     "-lpsapi",
+    "-lwinmm",
     "-lm",
     "-lpthread",
 ]

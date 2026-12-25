@@ -33,6 +33,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
+#include <mmsystem.h>
 #endif
 #include <stdio.h>
 #include <locale.h>
@@ -749,11 +750,48 @@ static int winBtnHit(SDL_Window *win, int px, int py) {
   return 0;
 }
 
+#ifdef _WIN32
+static _Atomic int winUpdState;
+static char winUpdTag[32];
+static int winCheckUpdatesThread(void *arg) {
+  extern char *rede_baixar(const char *url, int timeoutSeg);
+  extern int js_texto(const char *ini, const char *fim, const char *chave, char *dst, int tam);
+  (void)arg;
+  char *body = rede_baixar("https://api.github.com/repos/nandanch19101-byte/nuvio-native-windows11/releases/latest", 10);
+  if (!body) return 0;
+  char tag[32] = "";
+  if (js_texto(body, body + strlen(body), "tag_name", tag, sizeof tag) &&
+      tag[0] == 'v' && strcmp(tag, "v1.5") > 0) {
+    snprintf(winUpdTag, sizeof winUpdTag, "%s", tag);
+    atomic_store(&winUpdState, 1);
+  }
+  free(body);
+  return 0;
+}
+#endif
+
 static int winControlsEvent(SDL_Window *win, const SDL_Event *e) {
   if (e->type == SDL_MOUSEMOTION || e->type == SDL_MOUSEBUTTONDOWN ||
       e->type == SDL_MOUSEBUTTONUP || e->type == SDL_MOUSEWHEEL ||
       e->type == SDL_KEYDOWN) {
     winBtnInputAt = SDL_GetTicks();
+  }
+  if (e->type == SDL_KEYDOWN && !e->key.repeat &&
+      (e->key.keysym.sym == SDLK_F11 ||
+       ((e->key.keysym.sym == SDLK_RETURN || e->key.keysym.sym == SDLK_KP_ENTER) &&
+        (e->key.keysym.mod & KMOD_ALT)))) {
+    Uint32 fl = SDL_GetWindowFlags(win);
+    if (fl & SDL_WINDOW_FULLSCREEN_DESKTOP) {
+      SDL_SetWindowFullscreen(win, 0);
+      SDL_SetWindowBordered(win, SDL_TRUE);
+      SDL_SetWindowResizable(win, SDL_TRUE);
+      SDL_SetWindowSize(win, 1280, 720);
+      SDL_SetWindowPosition(win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    } else {
+      SDL_SetWindowBordered(win, SDL_FALSE);
+      SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
+    }
+    return 1;
   }
   if (e->type == SDL_MOUSEMOTION) {
     winBtnHover = winBtnHit(win, e->motion.x, e->motion.y);
@@ -1154,6 +1192,9 @@ int main(int argc, char **argv) {
   NV_ETAPA("SDL_Init");
   arranque_etapa("SDL_Init");
   if (SDL_Init(SDL_INIT_VIDEO) != 0) { printf("SDL_Init: %s\n", SDL_GetError()); return 1; }
+#ifdef _WIN32
+  timeBeginPeriod(1);
+#endif
 #ifdef __EMSCRIPTEN__
   emscripten_set_visibilitychange_callback(NULL, EM_TRUE, cicloWgt);
 #endif
@@ -1637,6 +1678,9 @@ int main(int argc, char **argv) {
   // custa quatro vezes o que a conta de 1080p diz.
   int dw = 0, dh = 0, jw = 0, jh = 0;
   SDL_GL_GetDrawableSize(win, &dw, &dh);
+#ifdef _WIN32
+  { SDL_Thread *ut = SDL_CreateThread(winCheckUpdatesThread, "nv-win-upd", NULL); if (ut) SDL_DetachThread(ut); }
+#endif
   SDL_GetWindowSize(win, &jw, &jh);
   ajustes_ui_saida(dw, dh);
   if (resolucaoDaTv() && ajustes_ampliar_app() && (ajustes_720p() || ajustes_1080p()))
@@ -2480,6 +2524,15 @@ int main(int argc, char **argv) {
       playerUiPrevious = playerUi;
     }
     if (!nvPrimeiroQuadroFeito) arranque_etapa("primeiro SwapWindow");
+#ifdef _WIN32
+    if (atomic_load(&winUpdState) == 1) {
+      extern void ilha_avisar(const char *id, int tipo, const char *acao, const char *msg, unsigned ms, int foco);
+      char msg[128];
+      atomic_store(&winUpdState, 2);
+      snprintf(msg, sizeof msg, "New Windows 11 release %s available on GitHub", winUpdTag);
+      ilha_avisar("win11-update", 0, NULL, msg, 7000u, 0);
+    }
+#endif
     SDL_GL_SwapWindow(win);
 #if !defined(__EMSCRIPTEN__) && !defined(_WIN32)
     { unsigned wait = player_frame_wait(playerUi, SDL_GetTicks() - frameStarted);
@@ -2846,6 +2899,10 @@ int main(int argc, char **argv) {
   gfx_borrao_encerrar();
   gfx_snap_encerrar();
   app_encerrar();
+#ifdef _WIN32
+  video_encerrar();
+  timeEndPeriod(1);
+#endif
   // Motor P2P embutido: cancela e espera o destroy por ate P2PM_SAIDA_MS; o
   // cache so e apagado depois do destroy (ou no proximo inicio). No-op sem motor.
   p2pmotor_saida();

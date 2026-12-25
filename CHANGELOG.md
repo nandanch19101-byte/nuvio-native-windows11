@@ -1,5 +1,21 @@
 # Nuvio Native (Windows 11) — Changelog
 
+## 2026-12-24 (v1.5)
+
+### Performance, Playback & UI Fixes
+- **60 FPS UI During 24 FPS Playback:** Kept `SDL_GL_SetSwapInterval(1)` (VSync) on Windows during `playerUi` instead of switching to `SwapInterval(0)` + `SDL_Delay()`, and enabled `timeBeginPeriod(1)` (`-lwinmm`) for 1 ms timer precision.
+- **Dynamic FBO Resolution:** Sized `libmpv`'s GL FBO dynamically to the smaller of video dimensions and drawable window size (`640x360`..`3840x2160`) instead of a hardcoded `1920x1080` fallback.
+- **Subtitle Styling & HDR Tone Mapping:** Wired `video_legenda_estilo()` to `libmpv` subtitle properties (`sub-font-size`, `sub-color`, `sub-back-color`, `sub-border-size`, `sub-shadow-offset`, `sub-border-color`, `sub-pos`, `sub-delay`, `sub-bold`) and enabled `tone-mapping=bt.2446a` + `target-peak=auto`.
+- **Clean Shutdown:** Added `video_encerrar()` on exit after `app_encerrar()`.
+
+### New Features
+- **Full/Windowed Toggle (`F11` / `Alt+Enter`):** Switch cleanly between borderless fullscreen and a centered `1280x720` resizable window.
+- **P2P Peer & Speed HUD:** Displays `<N> peers · <X.X> MB/s` in the player OSD during active P2P playback, and lifted the 128-file cap on torrent file lists.
+- **Windows Media Keys:** Added `SDLK_AUDIOSTOP`, `SDLK_AUDIOPREV`, and `SDLK_AUDIONEXT` handling in `player.c`.
+- **In-App Update Checker:** Async startup check against GitHub Releases (`releases/latest`) with an in-app toast when a newer version is available.
+
+---
+
 ## 2026-12-23
 
 ### Video Compatibility & Smoothness Fixes
