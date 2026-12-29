@@ -34,6 +34,9 @@
 #include <windows.h>
 #include <psapi.h>
 #include <mmsystem.h>
+#include "rede.h"
+#include "js.h"
+#include "ilha.h"
 #endif
 #include <stdio.h>
 #include <locale.h>
@@ -751,19 +754,42 @@ static int winBtnHit(SDL_Window *win, int px, int py) {
 }
 
 #ifdef _WIN32
+#define WIN_UPD_CURRENT "v1.6"
 static _Atomic int winUpdState;
 static char winUpdTag[32];
+static int winVerCmp(const char *a, const char *b) {
+  int a1 = 0, a2 = 0, a3 = 0, b1 = 0, b2 = 0, b3 = 0;
+  if (a && (*a == 'v' || *a == 'V')) a++;
+  if (b && (*b == 'v' || *b == 'V')) b++;
+  sscanf(a ? a : "", "%d.%d.%d", &a1, &a2, &a3);
+  sscanf(b ? b : "", "%d.%d.%d", &b1, &b2, &b3);
+  if (a1 != b1) return a1 - b1;
+  if (a2 != b2) return a2 - b2;
+  return a3 - b3;
+}
 static int winCheckUpdatesThread(void *arg) {
-  extern char *rede_baixar(const char *url, int timeoutSeg);
-  extern int js_texto(const char *ini, const char *fim, const char *chave, char *dst, int tam);
   (void)arg;
-  char *body = rede_baixar("https://api.github.com/repos/nandanch19101-byte/nuvio-native-windows11/releases/latest", 10);
-  if (!body) return 0;
+  printf("[update] checking GitHub Releases...\n");
+  fflush(stdout);
+  char *body = rede_baixar("https://api.github.com/repos/nandanch19101-byte/nuvio-native-windows11/releases/latest", 12);
+  if (!body) {
+    printf("[update] check failed (no response)\n");
+    fflush(stdout);
+    return 0;
+  }
   char tag[32] = "";
-  if (js_texto(body, body + strlen(body), "tag_name", tag, sizeof tag) &&
-      tag[0] == 'v' && strcmp(tag, "v1.6") > 0) {
-    snprintf(winUpdTag, sizeof winUpdTag, "%s", tag);
-    atomic_store(&winUpdState, 1);
+  if (js_texto(body, body + strlen(body), "tag_name", tag, sizeof tag) && tag[0] == 'v') {
+    printf("[update] latest=%s current=%s\n", tag, WIN_UPD_CURRENT);
+    fflush(stdout);
+    if (winVerCmp(tag, WIN_UPD_CURRENT) > 0) {
+      snprintf(winUpdTag, sizeof winUpdTag, "%s", tag);
+      atomic_store(&winUpdState, 1);
+      printf("[update] update available: %s\n", winUpdTag);
+      fflush(stdout);
+    }
+  } else {
+    printf("[update] tag_name missing in response\n");
+    fflush(stdout);
   }
   free(body);
   return 0;
@@ -2525,12 +2551,13 @@ int main(int argc, char **argv) {
     }
     if (!nvPrimeiroQuadroFeito) arranque_etapa("primeiro SwapWindow");
 #ifdef _WIN32
-    if (atomic_load(&winUpdState) == 1) {
-      extern void ilha_avisar(const char *id, int tipo, const char *acao, const char *msg, unsigned ms, int foco);
+    if (atomic_load(&winUpdState) == 1 && app_na_home()) {
       char msg[128];
       atomic_store(&winUpdState, 2);
       snprintf(msg, sizeof msg, "New Windows 11 release %s available on GitHub", winUpdTag);
-      ilha_avisar("win11-update", 0, NULL, msg, 7000u, 0);
+      ilha_avisar("win11-update", 0, NULL, msg, 15000u, 0);
+      printf("[update] toast shown on Home: %s\n", msg);
+      fflush(stdout);
     }
 #endif
     SDL_GL_SwapWindow(win);

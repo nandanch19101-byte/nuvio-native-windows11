@@ -129,9 +129,14 @@ static void at_sha256_hex(const unsigned char *buf, size_t n, char *hex65) {
 }
 #endif
 
-#define AT_URL   "https://api.github.com/repos/iqui27/nuvio-native-legacy/releases/latest"
 #define AT_ARQ   "atualizacao-vista.txt"
+#ifdef _WIN32
+#define AT_URL   "https://api.github.com/repos/nandanch19101-byte/nuvio-native-windows11/releases/latest"
+#define AT_PAGINA "https://github.com/nandanch19101-byte/nuvio-native-windows11/releases"
+#else
+#define AT_URL   "https://api.github.com/repos/iqui27/nuvio-native-legacy/releases/latest"
 #define AT_PAGINA "https://github.com/iqui27/nuvio-native-legacy/releases"
+#endif
 #define AT_APPID  NV_APP_ID
 #define AT_LUNA_PUB "/usr/bin/luna-send-pub"
 #define AT_LOG_INST "/tmp/nuvio-instalar.log"
