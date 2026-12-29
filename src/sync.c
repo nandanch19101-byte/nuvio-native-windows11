@@ -2423,7 +2423,11 @@ void sync_esquecer_usuario(void) {
   addons_esquecer();
   plugins_esquecer();
   desc_esquecer();   // solta a cache de manifestos da conta que saiu
+#ifdef _WIN32
+  ajustes_provedores_esquecer();
+#else
   debrid_esquecer();
+#endif
   // O portal IPTV vai junto, e tem de ir: o MAC autentica a assinatura de
   // QUEM SAIU. Deixar o arquivo no aparelho entregaria o acesso pago dessa
   // pessoa para a proxima que logasse nesta TV.

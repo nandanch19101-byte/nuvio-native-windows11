@@ -94,3 +94,20 @@ python win32/make_installer.py
 - **Why**: Prevent automatic or manual log/crash uploads to external developer endpoints on Windows.
 - **What Changed**: Under `#ifdef NV_WINDOWS`, `ajustes_envio_auto()` returns `0`, `ajustes_definir_envio_auto()` is a no-op, `AJ_ENVIO_AUTO`/`AJ_ENVIAR_LOG` are hidden from Settings, and `avisos_enviar_diagnostico()`, `avisos_enviar_arranque()`, and `avisos_enviar_registro_atual()` return immediately.
 - **How It Works**: All diagnostic/session logs remain strictly local.
+
+### I. High-Quality Defaults & Original TMDB Posters (`src/ajustes_ux_padrao.inc`, `src/artetamanho.c`, `src/artehero.c`, `src/tex_cache.c`)
+- **Why**: Default `Padrão` image quality, automatic glass/GPU effects, and TMDB downscaling (`w342`/`w500`/`w780`) delivered softer posters and UI than desktop GPUs can comfortably render.
+- **What Changed**:
+  - Set Windows (`_WIN32`) defaults in `src/ajustes_ux_padrao.inc`: `AJ_QUALIDADE_IMG = 2` (Alta), `AJ_GPU_EFEITOS = 1` (Completos), `AJ_VIDRO = 0` (Ligado), `AJ_VIDRO_FOSCO = 1` (Ligado), and `AJ_VIDRO_QUALIDADE = 2` (Alta).
+  - Initialized `qualidadeImg = 2` / `qualidadeAlta = 1` under `#ifdef _WIN32` in `src/tex_cache.c`, `src/artehero.c`, and `src/artetamanho.c`.
+  - In `src/artetamanho.c`, upgraded `image.tmdb.org/t/p/` URLs to `original` when `qualidadeAlta` is active on Windows (and stopped downscaling `episodes.metahub.space` / `images.metahub.space/background`).
+  - In `src/tex_cache.c`, added automatic fallback to the regular requested URL (`pedido`) if downloading the `original` variant fails, and upgraded mipmap filtering to `GL_LINEAR_MIPMAP_LINEAR` (trilinear) on Windows.
+- **How It Works**: Desktop Windows renders crisp high-resolution UI, glass effects, text, icons, and `original` TMDB posters by default while still falling back gracefully to the regular poster URL on HTTP failure.
+
+### J. TorBox / Debrid Key Cleanup on Logout (`src/debrid.c`, `src/ajustes.h`, `src/ajustes.c`, `src/sync.c`)
+- **Why**: Local/shared debrid keys (`debrid.txt` and `chaveLocal`) were deliberately preserved across logout so they carried over to the next account logging in on the same device.
+- **What Changed**:
+  - Cleared `chaveLocal` inside `debrid_esquecer()` under `#ifdef _WIN32` (`src/debrid.c`).
+  - Added `ajustes_provedores_esquecer()` (`src/ajustes.h`, `src/ajustes.c`) to zero `debLocal`, delete `debrid.txt` and any `debrid-<user>-p1..32.txt` files for the signed-out account, and call `debrid_esquecer()`.
+  - Called `ajustes_provedores_esquecer()` in `AJ_SAIR` before `sessao_sair()` (while `sessao_usuario()` is still set) and in `sync_esquecer_usuario()` (`src/sync.c`).
+- **How It Works**: Signing out removes both in-memory and on-disk TorBox/debrid credentials (shared and per-profile), preventing the previous account's link from persisting to another account.

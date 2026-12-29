@@ -325,7 +325,11 @@ void debrid_esquecer(void) {
   atomic_fetch_add(&tbGeracao, 1u);
   atomic_fetch_add(&geracao, 1u);
   // Logout: a chave DA CONTA sai; a digitada nesta TV fica (ver chaveLocal).
+  // Windows: also clear chaveLocal so no TorBox/debrid link persists across accounts.
   memset(chaveConta, 0, sizeof chaveConta); alvoT = alvoE = 0;
+#ifdef _WIN32
+  memset(chaveLocal, 0, sizeof chaveLocal);
+#endif
   atomic_store(&foraCache, 0);
   for (q = 0; q < SN; q++) {
     atomic_store(&recusado[q], 0);

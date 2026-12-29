@@ -88,7 +88,11 @@
 
   126,              /* largura do item, dp (fabrica; o perfil do dono usa 120) */
   12,               /* arredondamento, dp */
+#ifdef _WIN32
+  2,                /* qualidade da imagem: Alta (0 Baixa, 1 Padrão, 2 Alta) */
+#else
   1,                /* qualidade da imagem: Padrão (0 Baixa, 1 Padrão, 2 Alta) */
+#endif
 
   // Idioma 0 = Automatico: a conta (tmdb_language, depois o idioma de legenda),
   // depois o idioma da TV, depois English. O padrao NAO e o do dono do pacote:
@@ -151,8 +155,13 @@
   0,                /* trailer do cartaz em foco: Desligado (AJ_TRAILER_CARTAZ_*; DEFAULT do web) */
   0,                /* itens por fileira: 12, como sempre foi (ver V_ITENS_FIL) */
   TXT_FAMILIA_INTER,/* fonte da interface: independente da legenda */
+#ifdef _WIN32
+  1,                /* efeitos visuais: Completos */
+  0,                /* glass interface: Ligado */
+#else
   0,                /* efeitos visuais do .tpk: automatico (adaptativo, ate o nivel 1) */
   2,                /* glass interface: Automatic */
+#endif
   1,                /* servidor P2P: DESLIGADO (V_LIGA: 1 = Desligado) */
   0, 0,             /* endereco, testar: acoes */
   0,                /* posteres personalizados: DESLIGADO (indice 0) */
@@ -201,7 +210,11 @@
   UI_SIZE_AUTO,     /* Untouched interface size follows the physical panel. */
   2,                /* fundo: Frost desde a 2.0 (FUNDO_FROST; dono, 05/10/2026) */
   0,                /* glass opacity: 60%, owner default */
+#ifdef _WIN32
+  1,                /* frosted glass: Ligado */
+#else
   2,                /* frosted glass: Automatic */
+#endif
 
   0, /* app icon: Original */
 
@@ -315,7 +328,11 @@
   0, /* opening screen style (#205): Center (A3) */
   0, /* poster menu: Full, device-local */
   0, /* row title style (#205): Classic */
+#ifdef _WIN32
+  2, /* glass quality: Alta */
+#else
   0, /* glass quality: Automatica */
+#endif
   0, /* Dynamic layout background (#205): Gray */
   12, /* Dynamic layout background colour (#205): Ocean */
   0, /* text and component scale: 85% */

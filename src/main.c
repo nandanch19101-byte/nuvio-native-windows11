@@ -761,7 +761,7 @@ static int winCheckUpdatesThread(void *arg) {
   if (!body) return 0;
   char tag[32] = "";
   if (js_texto(body, body + strlen(body), "tag_name", tag, sizeof tag) &&
-      tag[0] == 'v' && strcmp(tag, "v1.5") > 0) {
+      tag[0] == 'v' && strcmp(tag, "v1.6") > 0) {
     snprintf(winUpdTag, sizeof winUpdTag, "%s", tag);
     atomic_store(&winUpdState, 1);
   }

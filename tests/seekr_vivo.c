@@ -21,7 +21,7 @@ int main(void) {
   dados_iniciar("deploy/app/art");
   const char *k = getenv("SEEKR_API_KEY");
   int com = k && *k, v, e;
-  if (!com) k = "sk_live_00000000000000000000000000000000";
+  if (!com) k = "seekr_invalid_0000000000000000000000000000";
   v = seekr_validar(k);
   printf("validar: %d\n", v);
   if (v < 0) { printf("SEM REDE\n"); return 2; }

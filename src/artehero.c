@@ -58,7 +58,11 @@ void artehero_definir_resolvida(int (*f)(const char *url, char *saida, size_t ta
 static int fanartLigado;
 void artehero_fanart_disponivel(int sim) { fanartLigado = sim ? 1 : 0; }
 
+#ifdef _WIN32
+static int qualidadeImg = 2;
+#else
 static int qualidadeImg = 1;
+#endif
 void artehero_qualidade(int nivel) {
   if (nivel >= 0 && nivel <= 2) qualidadeImg = nivel;
 }

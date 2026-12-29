@@ -1,5 +1,17 @@
 # Nuvio Native (Windows 11) — Changelog
 
+## 2026-12-29 (v1.6)
+
+### High Quality UI, Posters & Auth Privacy
+- **High-Quality Defaults on Windows (`src/ajustes_ux_padrao.inc`, `src/tex_cache.c`, `src/artehero.c`):** Defaulted image quality to **Alta** (`2`), GPU effects to **Completos** (`1`), glass interface to **Ligado** (`0`), frosted glass to **Ligado** (`1`), glass quality to **Alta** (`2`), and switched Windows mipmap filtering to trilinear (`GL_LINEAR_MIPMAP_LINEAR`).
+- **`original` Posters with Automatic Fallback (`src/artetamanho.c`, `src/tex_cache.c`):** When high image quality is enabled on Windows, TMDB images/posters request `original` by default (without downscaling metahub backgrounds/episode stills) and automatically fall back to the regular requested URL if downloading `original` fails.
+- **TorBox / Debrid Logout Fix (`src/debrid.c`, `src/ajustes.c`, `src/ajustes.h`, `src/sync.c`):** Logging out now clears `chaveLocal`/`debLocal` and deletes `debrid.txt` plus the signed-out user's profile-scoped `debrid-<user>-p*.txt` files before `sessao_sair()`, preventing TorBox/debrid keys from persisting to other accounts on the same device.
+- **Default Home Rows (`src/fileiras.h`):** Set `FIL_LIMITE_PADRAO` to `18` on Windows (`_WIN32`).
+- **Washed-Out Video Color Fix (`src/video.c`):** Replaced `tone-mapping=bt.2446a` / `target-peak=auto` with explicit SDR GLES target settings (`target-prim=bt.709`, `target-trc=srgb`, `target-peak=203`, `tone-mapping=bt.2390`, `hdr-compute-peak=no`, `video-output-levels=full`).
+- **Update Checker Version Bump (`src/main.c`):** Bumped release check threshold from `v1.5` to `v1.6` so `v1.5` users receive the update notification and `v1.6` users do not self-notify.
+
+---
+
 ## 2026-12-24 (v1.5)
 
 ### Performance, Playback & UI Fixes

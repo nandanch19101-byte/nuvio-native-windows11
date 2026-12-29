@@ -4434,6 +4434,30 @@ void ajustes_provedores_abrir_sessao(void) {
   ajFalhaEspelhar();
   ajSombra[AJ_PROVEDORES_ESCOPO] = valor[AJ_PROVEDORES_ESCOPO];
 }
+void ajustes_provedores_esquecer(void) {
+  char nome[128];
+  const char *u = sessao_usuario();
+  size_t i, l = u ? strlen(u) : 0;
+  memset(debLocal, 0, sizeof debLocal);
+  dados_apagar("debrid.txt");
+  if (l > 0 && l <= 80) {
+    int ok = 1;
+    for (i = 0; i < l; i++) {
+      if (!strchr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-", u[i])) {
+        ok = 0;
+        break;
+      }
+    }
+    if (ok) {
+      int p;
+      for (p = 1; p <= 32; p++) {
+        int k = snprintf(nome, sizeof nome, "debrid-%s-p%d.txt", u, p);
+        if (k > 0 && (size_t)k < sizeof nome) dados_apagar(nome);
+      }
+    }
+  }
+  debrid_esquecer();
+}
 int ajustes_definir_provedores_compartilhados(int compartilhados) {
   char escopo[128], privado[128], *t;
   DebridContexto contexto;
@@ -10046,6 +10070,10 @@ static void eventoTela(const SDL_Event *e) {
       // Sair apaga a sessao do disco. Chega aqui so no SEGUNDO OK (ver
       // pedeConfirmacao, acima): o primeiro arma e a linha diz o que o
       // proximo faz; qualquer movimento desarma (focar).
+#ifdef _WIN32
+      // Clear local/shared TorBox & debrid keys BEFORE sessao_sair() clears sessao_usuario().
+      ajustes_provedores_esquecer();
+#endif
       sessao_sair();
       traktauth_esquecer();
       simklauth_esquecer();

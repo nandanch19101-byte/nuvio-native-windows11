@@ -864,6 +864,7 @@ int         ajustes_rapido_cor_definir(int i);
 int  ajustes_provedores_compartilhados(void);
 int  ajustes_definir_provedores_compartilhados(int compartilhados);
 void ajustes_provedores_abrir_sessao(void);
+void ajustes_provedores_esquecer(void);
 int  ajustes_provedores_arquivo(char *dst, unsigned tam, const char *base);
 void ajustes_perfil_padrao(void);
 

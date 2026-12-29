@@ -78,7 +78,11 @@
 #else
 #define FIL_LIMITE_MAX    FIL_LIMITE_MAX_TV
 #endif
+#ifdef _WIN32
+#define FIL_LIMITE_PADRAO  18
+#else
 #define FIL_LIMITE_PADRAO  7
+#endif
 // Ate aqui e o que sempre foi permitido sem aviso.
 #define FIL_LIMITE_SEGURO 16
 // Acima disto a mudanca entra no diario do modo seguro (reverte sozinha se o

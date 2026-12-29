@@ -506,8 +506,12 @@ int video_iniciar(void) {
   }
   mpv_set_option_string(g_mpv, "demuxer-donate-buffer", "yes");
   mpv_set_option_string(g_mpv, "icc-profile-auto", "no");
-  mpv_set_option_string(g_mpv, "tone-mapping", "bt.2446a");
-  mpv_set_option_string(g_mpv, "target-peak", "auto");
+  mpv_set_option_string(g_mpv, "target-prim", "bt.709");
+  mpv_set_option_string(g_mpv, "target-trc", "srgb");
+  mpv_set_option_string(g_mpv, "target-peak", "203");
+  mpv_set_option_string(g_mpv, "tone-mapping", "bt.2390");
+  mpv_set_option_string(g_mpv, "hdr-compute-peak", "no");
+  mpv_set_option_string(g_mpv, "video-output-levels", "full");
   if (mpv_initialize(g_mpv) < 0) {
     mpv_destroy(g_mpv);
     g_mpv = NULL;
